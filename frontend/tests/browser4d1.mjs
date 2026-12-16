@@ -25,6 +25,7 @@ let api, base, backendPort, frontendPort;
 
 const output = "../tests/browser4d1-" + Date.now();
 let java, vite, browser;
+const projectRoles = process.argv.includes("--projects");
 const manual = process.argv.includes("--manual");
 async function start() {
   if (await fetch(api + "/api/auth/setup").catch(() => null))
@@ -223,6 +224,10 @@ try {
   await writer.goto(base);
   await selectTeam(writer);
   await shot(writer, "07-团队项目");
+  if (projectRoles) {
+    const { checkRoles } = await import("./project-roles.mjs");
+    await checkRoles({ owner, editor, writer, manual, shot });
+  }
   assert.deepEqual(errors, []);
   console.log("四个独立登录窗口已准备好。截图目录", output);
   if (manual) {

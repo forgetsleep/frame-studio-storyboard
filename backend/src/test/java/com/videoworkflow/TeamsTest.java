@@ -196,4 +196,58 @@ class TeamsTest {
       assertEquals(3,app.call(get(SPACES),null,200).size());
     }
   }
+
+  @Test
+  void projectAssignmentsAndRevocation(@TempDir Path root) throws Exception {
+    try (var context = app.open(root)) {
+      String owner = register("julian","Julian");
+      team = create("协作测试");
+      project(team,"夏天",true);
+      var cut = invite("liran","剪辑师");
+      var review = invite("chen","编剧");
+      String editor = register("liran","李然");
+      respond(cut,"accept",200);
+      String reviewer = register("chen","陈悦");
+      respond(review,"accept",200);
+      var data = state(team);
+      ((ObjectNode)data.at("/docs/0")).put("name","不能修改");
+      app.call(put(STATE).header(HEADER,team),data,403);
+      data = state(team);
+      data.putArray("docs");
+      app.call(put(STATE).header(HEADER,team),data,403);
+      data = state(team);
+      ((ObjectNode)data.at("/projects/0")).put("leaderId",reviewer);
+      app.call(put(STATE).header(HEADER,team),data,403);
+      as("julian");
+      data = state(team);
+      var project = (ObjectNode)data.at("/projects/0");
+      project.withArray("participantIds").add(editor);
+      project.putArray("approverIds").add(reviewer);
+      app.call(put(STATE).header(HEADER,team),data,200);
+      as("liran");
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0")).put("name","初剪").put("status","审阅中");
+      app.call(put(STATE).header(HEADER,team),data,200);
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0")).put("status","已完成");
+      app.call(put(STATE).header(HEADER,team),data,403);
+      as("chen");
+      ((ObjectNode)data.at("/docs/0/shots/0")).put("sec",12);
+      app.call(put(STATE).header(HEADER,team),data,403);
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0")).put("status","已完成");
+      app.call(put(STATE).header(HEADER,team),data,200);
+      as("julian");
+      data = state(team);
+      assertEquals("已完成",data.at("/docs/0/status").asText());
+      ((ObjectNode)data.at("/projects/0")).put("leaderId",editor);
+      app.call(put(STATE).header(HEADER,team),data,200);
+      app.call(delete(SPACES+"/"+team+"/members/"+editor),null,200);
+      assertEquals(owner,state(team).at("/projects/0/leaderId").asText());
+      app.call(delete(SPACES+"/"+team+"/members/"+reviewer),null,200);
+      assertTrue(state(team).at("/projects/0/approverIds").isEmpty());
+      as("liran");
+      app.call(get(STATE).header(HEADER,team),null,403);
+    }
+  }
 }

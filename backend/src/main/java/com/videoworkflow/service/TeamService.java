@@ -15,6 +15,7 @@ import static org.springframework.http.HttpStatus.*;
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class TeamService {
+  private final FrameProjectPolicy policy;
   private final FrameWorkspaceRepository spaces;
   private final WorkspaceMembers members;
   private final WorkspaceInvitations invitations;
@@ -23,8 +24,9 @@ public class TeamService {
   private final InvitationDeliveryService delivery;
   private final SecureRandom random = new SecureRandom();
 
-  TeamService(FrameWorkspaceRepository spaces, WorkspaceMembers members,
+  TeamService(FrameProjectPolicy policy, FrameWorkspaceRepository spaces, WorkspaceMembers members,
       WorkspaceInvitations invitations, SpaceAccess access, AuthService auth, InvitationDeliveryService delivery) {
+    this.policy = policy;
     this.delivery = delivery;
     this.spaces = spaces;
     this.members = members;
@@ -35,7 +37,7 @@ public class TeamService {
 
   private Space view(FrameWorkspace space, String role) {
     return new Space(space.id, space.name == null ? space.proprietor().displayName + " 的工作空间" : space.name,
-        space.team() ? "TEAM" : "PERSONAL", role, space.avatar, space.description, space.proprietor().id);
+        space.team() ? "TEAM" : "PERSONAL", role, space.avatar, space.description, space.proprietor().id, space.revision);
   }
 
   public List<Space> list() {
@@ -101,7 +103,10 @@ public class TeamService {
     var row = access.member(space, userId == null ? auth.current().id : userId);
     permit(row != null && !"OWNER".equals(row.permission));
     if (userId != null) manage(space, row.permission);
-    if (input == null) members.delete(row);
+    if (input == null) {
+      policy.removeMember(space, row.account.id);
+      members.delete(row);
+    }
     else {
       manage(space, input.role());
       row.permission = input.role();

@@ -27,11 +27,13 @@ const {
   doc,
   initial = "",
   external = false,
+  readonly = false,
   activity = false,
 } = defineProps<{
   doc: Doc;
   initial?: string;
   external?: boolean;
+  readonly?: boolean;
   activity?: boolean;
 }>();
 const emit = defineEmits<{ edit: []; locate: [shot: string, time: number] }>();
@@ -157,7 +159,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         ><button title="全屏" @click="full"><Maximize /></button>
       </div>
       <div class="switcher row">
-        <button v-if="!external" @click="emit('edit')"><Pencil />编辑</button
+        <button v-if="!external && !readonly" @click="emit('edit')">
+          <Pencil />编辑</button
         ><button class="chosen" @click="pick()"><MessageCircle />审阅</button>
       </div>
     </div>
@@ -219,7 +222,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <X />
         </button>
         <button
-          v-if="cue != null && !external"
+          v-if="cue != null && !external && !readonly"
           class="time-link"
           @click="emit('locate', shot.id, cue)"
         >

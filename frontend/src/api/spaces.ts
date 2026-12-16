@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { api, selectSpace } from "./client";
 import { user } from "./auth";
-import { pending, loadWorkspace } from "./workspace";
+import { pending, loadWorkspace, workspaceRevision } from "./workspace";
 import { progress } from "./assets";
 
 export type Role = "OWNER" | "ADMIN" | "MEMBER";
@@ -10,6 +10,7 @@ export type Space = {
   name: string;
   role: Role;
   type: "TEAM" | "PERSONAL";
+  revision: number;
   description: string;
   avatar: string;
 };
@@ -35,6 +36,7 @@ export type Ticket = {
   token?: string;
   expiresAt: string;
 };
+export const outdated = ref(false);
 export const spaces = ref<Space[]>([]);
 export const active = ref<Space>();
 export const roster = ref<Person[]>([]);
@@ -89,6 +91,8 @@ export async function enterSpace() {
         switchTo(list[0].id, true);
         return;
       }
+      outdated.value =
+        current.type === "TEAM" && current.revision > workspaceRevision();
       active.value = current;
       spaces.value = list;
       await Promise.all([refreshInbox(), refreshRoster()]);

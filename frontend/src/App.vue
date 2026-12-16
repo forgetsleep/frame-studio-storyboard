@@ -44,18 +44,26 @@ import AccountPanel from "./AccountPanel.vue";
 import { user } from "./api/auth";
 import SpaceTools from "./SpaceTools.vue";
 import TeamMembers from "./TeamMembers.vue";
-import { active, team, manager, roster, dialog } from "./api/spaces";
+import {
+  active,
+  team,
+  manager,
+  roster,
+  dialog,
+  outdated,
+  canLeave,
+} from "./api/spaces";
 const participants = ref<string[]>([]);
 const description = ref(""),
   leader = ref("");
-function editable(p: ReturnType<typeof project>) {
-  return (
-    !team.value ||
-    manager.value ||
-    p.creatorId === user.value?.id ||
-    p.leaderId === user.value?.id
-  );
+import ProjectAccess from "./ProjectAccess.vue";
+import ReadOnlyDocument from "./ReadOnlyDocument.vue";
+import { rights, maySetStatus, type Project } from "./api/projectRoles";
+const editable = (p: Project) => rights(p).manage;
+function refreshTeamPage() {
+  if (canLeave()) location.reload();
 }
+const projectOf = (id: string) => d.projects.find((p) => p.id === id);
 const myAvatar = computed(
   () => roster.value.find((m) => m.id === user.value?.id)?.avatar,
 );
@@ -194,7 +202,8 @@ function start(t: string) {
   modal.value = t;
   name.value = "";
   parent.value =
-    current.value?.id || (t === "项目" ? "" : children()[0]?.id || "");
+    current.value?.id ||
+    (t === "项目" ? "" : children().find((p) => rights(p).edit)?.id || "");
 }
 function editProject() {
   if (!current.value) return;
@@ -233,6 +242,7 @@ function create() {
     return;
   }
   if (!name.value.trim()) return;
+  if (parent.value && !rights(projectOf(parent.value)).edit) return;
   if (modal.value === "项目") {
     const p = project(name.value, parent.value);
     p.brief = description.value;
@@ -274,6 +284,12 @@ function archive(id: string) {
     >
       {{ demo ? "本地演示模式" : status }}
       <button v-if="failed" @click="schedule(d, true)">重试</button>
+    </div>
+    <div v-if="outdated && !message" class="toast refresh-team" role="status">
+      <span>{{
+        pending ? "团队有更新，请先保留本地修改" : "团队项目或分工已更新"
+      }}</span>
+      <button :disabled="pending" @click="refreshTeamPage">刷新查看</button>
     </div>
     <SpaceTools v-if="active" />
     <AccountPanel
@@ -393,8 +409,17 @@ function archive(id: string) {
       </div>
     </aside>
     <div v-if="store.error" class="error">{{ store.error }}</div>
+    <ReadOnlyDocument
+      v-if="
+        doc &&
+        (!rights(current).edit ||
+          (doc.status === '已完成' && !rights(current).approve))
+      "
+      :key="doc.id"
+      :doc="doc"
+    />
     <Board
-      v-if="doc?.type === '分镜'"
+      v-else-if="doc?.type === '分镜'"
       :key="doc.id"
       :doc="doc"
       :project="current!"
@@ -440,7 +465,10 @@ function archive(id: string) {
             <Search />
           </button>
           <Transfer v-if="!page" :parent="current?.id" />
-          <div v-if="page !== 3" class="relative">
+          <div
+            v-if="page !== 3 && (!current || rights(current).edit)"
+            class="relative"
+          >
             <button class="black" @click.stop="menu = !menu">
               <Plus /> 新建
             </button>
@@ -530,19 +558,11 @@ function archive(id: string) {
             class="brief"
             placeholder="添加项目描述…"
           />
-          <small v-if="team && current"
-            >负责人 ·
-            {{
-              roster.find((m) => m.id === current?.leaderId)?.displayName ||
-              "已离队"
-            }}　参与成员 ·
-            {{
-              roster
-                .filter((m) => current?.participantIds?.includes(m.id))
-                .map((m) => m.displayName)
-                .join("、") || "暂无"
-            }}</small
-          >
+          <ProjectAccess
+            v-if="team && current"
+            :project="current"
+            :key="current.id"
+          />
           <div class="row filters">
             <button
               v-for="(t, i) in types"
@@ -617,7 +637,11 @@ function archive(id: string) {
             </button>
           </div>
           <div v-if="!page" :class="['docs', 'view' + d.view]">
-            <button v-if="!d.view" class="newDoc" @click.stop="menu = true">
+            <button
+              v-if="!d.view && (!current || rights(current).edit)"
+              class="newDoc"
+              @click.stop="menu = true"
+            >
               <b><Plus /></b>新建
             </button>
             <div v-if="d.view === 2" class="listHead">
@@ -663,10 +687,19 @@ function archive(id: string) {
                   @click.stop
                   :aria-label="a.name + ' 状态'"
                   v-model="a.status"
+                  :disabled="
+                    !rights(projectOf(a.parent)).edit &&
+                    !rights(projectOf(a.parent)).approve
+                  "
                   @change="store.touch(a, '更新状态')"
                   :class="'c' + statuses.indexOf(a.status)"
                 >
-                  <option v-for="v in statuses">{{ v }}</option>
+                  <option
+                    v-for="v in statuses"
+                    :disabled="!maySetStatus(projectOf(a.parent), v)"
+                  >
+                    {{ v }}
+                  </option>
                 </select>
               </article>
             </section>
@@ -721,7 +754,7 @@ function archive(id: string) {
             </select></label
           >
           <label v-if="manager && roster.length > 1"
-            >项目成员 · 可多选<select multiple v-model="participants">
+            >可编辑成员 · 可多选<select multiple v-model="participants">
               <option v-for="m in roster" :value="m.id">
                 {{ m.displayName }}
               </option>
@@ -737,6 +770,8 @@ function archive(id: string) {
             <option
               v-for="p in d.projects.filter(
                 (p) =>
+                  (rights(p).edit ||
+                    (modal === '编辑项目' && current?.parent === p.id)) &&
                   !ancestors(p.id).some(
                     (q) =>
                       q.archived ||
@@ -755,10 +790,7 @@ function archive(id: string) {
         >
         <div class="row">
           <button
-            v-if="
-              modal === '编辑项目' &&
-              (!team || manager || current?.creatorId === user?.id)
-            "
+            v-if="modal === '编辑项目' && current && editable(current)"
             type="button"
             @click="removeProject"
           >

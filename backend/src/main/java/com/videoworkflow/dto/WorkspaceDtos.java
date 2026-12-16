@@ -10,7 +10,7 @@ public final class WorkspaceDtos {
   public record Person(String id, String displayName, String email, String role, String job,
       LocalDateTime joined, String avatar) {}
   public record Space(String id, String name, String type, String role, String avatar,
-      String description, String ownerId) {}
+      String description, String ownerId, long revision) {}
   public record Assignment(@Pattern(regexp="ADMIN|MEMBER") @NotNull String role,
       @NotNull @Pattern(regexp="项目经理|制片人|导演|编剧|分镜师|摄影师|剪辑师|设计师|配音师|运营人员|其他") String job) {}
   public record Invite(@NotBlank @Email @Size(max=254) String email,

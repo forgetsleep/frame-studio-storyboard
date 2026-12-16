@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @Transactional
 public class FrameService {
+  private final FrameProjectPolicy policy;
   private final DiscussionService discussion;
   private final FrameReviewService review;
   private final FrameImageService images;
@@ -26,9 +27,10 @@ public class FrameService {
   private final FrameItemRepository items;
   private final ObjectMapper json;
 
-  public FrameService(DiscussionService discussion,FrameReviewService review, FrameImageService images,
+  public FrameService(FrameProjectPolicy policy, DiscussionService discussion,FrameReviewService review, FrameImageService images,
       FrameAssetService assets, SpaceAccess access, AuthService auth, FrameWorkspaceRepository spaces,
       FrameItemRepository items, ObjectMapper json) {
+    this.policy = policy;
     this.discussion=discussion;
     this.review = review;
     this.images = images;
@@ -135,11 +137,8 @@ public class FrameService {
         if (leader.isBlank()) leader = actor;
         require(actor.equals(leader) || (!limited && access.member(space, leader) != null),
             "请选择有权指派的本空间成员");
-      } else if (limited && !actor.equals(prior.creatorId) && !actor.equals(prior.leaderId)) {
-        var original = parse(prior.content);
-        for (String key : List.of("name", "parent", "archived", "brief", "coverAssetId"))
-          if (!original.path(key).equals(data.path(key)))
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权管理该项目");
+      } else if (space.team() && (!limited || actor.equals(prior.leaderId))) {
+        policy.assign(prior, leader, participants, data);
       }
       var row = bind(space, data, active.size(), removed, active, FrameProject::new);
       if (prior == null) {
@@ -164,8 +163,7 @@ public class FrameService {
       else if (row.archivedAt == null) row.archivedAt = LocalDateTime.now();
       items.insert(row);
     }
-    if (limited && removed.values().stream().anyMatch(p -> !actor.equals(p.creatorId)))
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权删除该项目");
+
     // 先登记全部节点，再解析父级，允许子项目排在父项之前。
     for (var data : state.projects()) {
       var row = active.get(data.get("id").asText());
@@ -215,6 +213,7 @@ public class FrameService {
     var oldShots = items.load(FrameShot.class, space);
     oldDocs.values().forEach(d->discussion.migrate(d,d.clientId,""));
     oldShots.values().forEach(s->discussion.migrate(s,s.document.clientId,s.clientId));
+    policy.check(space, state, oldProjects, oldDocs, oldShots);
     var projects = projects(space, state, oldProjects);
     Map<String,FrameDocument> docs = new HashMap<>();
     Map<String,FrameShot> shots = new HashMap<>();

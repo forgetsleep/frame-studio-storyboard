@@ -70,6 +70,7 @@ export const blank = () => ({
 export type Shot = ReturnType<typeof blank>;
 export const project = (name: string, parent = "") => ({
   participantIds: [] as string[],
+  approverIds: [] as string[],
   leaderId: "",
   creatorId: "",
   id: id(),

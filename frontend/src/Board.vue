@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { maySetStatus, type Project } from "./api/projectRoles";
 import { demo } from "./api/client";
 import Transfer from "./components/Transfer.vue";
 import { src, notify } from "./storage/media";
@@ -39,7 +40,7 @@ import { blank, id, statuses, fields, type Shot, type Doc } from "./service";
 import { useStudio } from "./store";
 const { doc: a, project } = defineProps<{
   doc: Doc;
-  project: { id: string; name: string };
+  project: Project;
 }>();
 defineEmits(["nav"]);
 const store = useStudio(),
@@ -380,7 +381,12 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                 :disabled="locked"
                 @change="store.touch(a)"
               >
-                <option v-for="s in statuses">{{ s }}</option></select
+                <option
+                  v-for="s in statuses"
+                  :disabled="!maySetStatus(project, s)"
+                >
+                  {{ s }}
+                </option></select
               ><small><Clock3 />{{ time(total) }}</small>
             </div>
           </div>

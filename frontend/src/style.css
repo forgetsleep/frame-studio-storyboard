@@ -1518,3 +1518,19 @@ header .title {
 .shell:has(> .review-space) > :not(.review-space, .toast) {
   display: none;
 }
+
+.toast.refresh-team {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 92vw;
+  pointer-events: auto;
+  font-size: 13px;
+}
+.refresh-team button {
+  background: #fff;
+  color: #222;
+  padding: 4px 10px;
+  flex-shrink: 0;
+}

@@ -81,6 +81,7 @@ async function save(data: Studio) {
     if (pending.value && !failed.value) schedule(data, true);
   }
 }
+export const workspaceRevision = () => state.revision;
 export const workspaceId = () => state.workspaceId;
 
 export async function flush(data: Studio) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { maySetStatus, type Project } from "../../api/projectRoles";
 import Comments from "../../Comments.vue";
 import Transfer from "../Transfer.vue";
 import { ref, computed } from "vue";
@@ -8,7 +9,7 @@ import { type Doc, statuses, documentOf, blank } from "../../service";
 import { useStudio } from "../../store";
 const props = defineProps<{
   doc: Doc;
-  current?: { id: string; name: string };
+  current?: Project;
 }>();
 const emit = defineEmits<{ nav: []; open: [doc: Doc] }>();
 import Assistant from "../ai/Assistant.vue";
@@ -59,7 +60,9 @@ function convert() {
             :disabled="review"
             @change="store.touch(doc)"
           >
-            <option v-for="s in statuses">{{ s }}</option>
+            <option v-for="s in statuses" :disabled="!maySetStatus(current, s)">
+              {{ s }}
+            </option>
           </select>
         </div>
       </div>

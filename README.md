@@ -1,5 +1,6 @@
-# 绘镜 Storyboard · 4D-1R
+# 绘镜 Storyboard · 4D-2
 
+[项目分工说明与验收](docs/4D-2.md) · 手动验收运行 `bash ./验收4D-2.command`。
 ## 协作开发
 
 首次克隆后安装 Java 17+、Maven 3.9+、Node 22.12+。在仓库根目录运行以下命令。
