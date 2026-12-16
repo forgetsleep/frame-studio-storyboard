@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StoryStarter from "./StoryStarter.vue";
 import { ref, computed, onUnmounted, watch } from "vue";
 import { Sparkles } from "lucide-vue-next";
 import { type Doc, blank, documentOf } from "../../service";
@@ -209,6 +210,7 @@ async function apply() {
 </script>
 <template>
   <section class="stack assistant">
+    <StoryStarter :project-id="doc.parent" :script-text="script ? doc.body : undefined" />
     <div class="row wrap">
       <select aria-label="作用范围" v-model="scope" :disabled="busy">
         <option v-for="s in scopes">{{ s }}</option>

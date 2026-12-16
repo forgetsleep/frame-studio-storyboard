@@ -1,5 +1,6 @@
-# 绘镜 Storyboard · 4F-2
+# 绘镜 Storyboard · 5A
 
+[从主题或脚本创建分镜](docs/5A.md) · 运行 `bash ./验收5A.command` 打开隔离验收环境。
 [外部客户逐镜讨论与验收](docs/4F-2.md)
 [分享设置与客户预览](docs/4F-1R.md)
 [免登录审阅链接](docs/4F-1.md) · 运行 `bash ./验收4F-1.command` 打开隔离验收环境。手工管理的数据库需依次应用 V7、V8、V9。

@@ -281,6 +281,10 @@ try {
       base,
     });
   }
+  if (process.argv.includes("--starter")) {
+    const { checkStarter }=await import("./starter.mjs");
+    await checkStarter({owner,shot,team,call,doc,base});
+  }
   if (process.argv.includes("--shares")) {
     const { checkShares } = await import("./shares.mjs");
     await checkShares({

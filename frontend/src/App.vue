@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StoryStarter from "./components/ai/StoryStarter.vue";
 import Transfer from "./components/Transfer.vue";
 import { src, message } from "./storage/media";
 import Library from "./components/assets/Library.vue";
@@ -520,6 +521,7 @@ function archive(id: string) {
           >
             <Search />
           </button>
+          <StoryStarter :key="current?.id" v-if="current && rights(current).edit && !current.archived" :project-id="current.id" />
           <Transfer v-if="!page" :parent="current?.id" />
           <div
             v-if="page !== 3 && (!current || rights(current).edit)"
