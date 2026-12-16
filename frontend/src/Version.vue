@@ -3,6 +3,8 @@ import { demo } from "./api/client";
 import { versionCommand } from "./api/workspace";
 import { src } from "./storage/media";
 
+import { user } from "./api/auth";
+import { roster } from "./api/spaces";
 import { computed, ref } from "vue";
 import { History, X, ChevronDown, RotateCcw, Check } from "lucide-vue-next";
 import { fields, type Doc } from "./service";
@@ -15,6 +17,29 @@ const store = useStudio();
 const dialog = ref<HTMLDialogElement>();
 const history = ref<Snapshot[]>([]);
 const selected = ref<Snapshot>();
+const name = ref(""),
+  query = ref("");
+function author(v: Snapshot) {
+  return (
+    v.authorName ||
+    (v.authorId && v.authorId === user.value?.id
+      ? user.value.displayName
+      : roster.value.find((m) => m.id === v.authorId)?.displayName) ||
+    "未记录"
+  );
+}
+function label(v: Snapshot) {
+  return v.name || v.note || "版本 " + v.data.version;
+}
+const filtered = computed(() =>
+  history.value.filter((v) =>
+    ["v" + v.data.version, label(v), author(v), v.note]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.value.trim().toLowerCase()),
+  ),
+);
+const view = computed(() => selected.value?.data ?? doc);
 const note = ref(""),
   error = ref(""),
   busy = ref(false);
@@ -68,7 +93,7 @@ const changes = computed(() => {
 async function show() {
   selected.value = undefined;
   history.value = [];
-  note.value = error.value = "";
+  query.value = name.value = note.value = error.value = "";
   busy.value = true;
   dialog.value?.showModal();
   try {
@@ -91,8 +116,9 @@ async function commit() {
     if (!demo) {
       const draft = await versionCommand(
         doc.id,
-        note.value.trim() || "手动保存",
+        note.value.trim(),
         old?.version,
+        name.value.trim(),
       );
       Object.assign(doc, draft);
       if (old) emit("restored");
@@ -109,8 +135,10 @@ async function commit() {
       : { ...doc, version: next };
     await archive(
       doc,
-      note.value.trim() || (old ? "恢复前自动保存" : "手动保存"),
+      old ? "恢复前自动保存" : note.value.trim(),
       () => store.persistRevision(revision),
+      Date.now(),
+      old ? "恢复前自动保存" : name.value.trim() || "版本 " + doc.version,
     );
     Object.assign(doc, revision);
     if (old) emit("restored");
@@ -131,8 +159,8 @@ async function commit() {
 }
 </script>
 <template>
-  <button class="version" :disabled="disabled" title="版本" @click="show">
-    v{{ doc.version }} <ChevronDown />
+  <button class="version" title="版本" @click="show">
+    v{{ doc.version }} · 版本 <ChevronDown />
   </button>
   <dialog
     ref="dialog"
@@ -154,80 +182,149 @@ async function commit() {
           @click="selected = undefined"
           :disabled="busy"
         >
-          v{{ doc.version }} · 正在编辑
+          v{{ doc.version }} · 当前稿
         </button>
+        <input
+          v-if="history.length"
+          type="search"
+          aria-label="搜索历史版本"
+          placeholder="搜索名称、说明或创建人"
+          v-model="query"
+        />
+        <small v-if="busy">处理中…</small>
+        <small v-else-if="!filtered.length">{{
+          history.length ? "没有匹配的版本" : "还没有保存过版本"
+        }}</small>
         <button
-          v-for="v in history"
+          v-for="v in filtered"
           :key="v.data.version"
           :disabled="busy"
           :class="{ active: selected === v }"
           @click="selected = v"
         >
-          <b>v{{ v.data.version }} · {{ v.note }}</b
-          ><small>{{ new Date(v.at).toLocaleString("zh-CN") }}</small>
+          <b>v{{ v.data.version }} · {{ label(v) }}</b>
+          <small
+            >{{ author(v) }} ·
+            {{ new Date(v.at).toLocaleString("zh-CN") }}</small
+          >
         </button>
       </div>
-      <div class="summary">
-        <strong>{{ (selected?.data || doc).name }}</strong>
+      <section class="summary" :key="view.version">
+        <div class="row">
+          <strong class="grow">{{ view.name }}</strong
+          ><span class="badge">{{
+            selected
+              ? "历史版本 · 只读"
+              : disabled
+                ? "当前稿 · 只读"
+                : "正在编辑"
+          }}</span>
+        </div>
+        <p>
+          {{ view.type }} ·
+          {{
+            view.type === "脚本"
+              ? view.body.length + " 字"
+              : view.shots.length +
+                " 个镜头 · " +
+                Number(
+                  view.shots.reduce((t, x) => t + Number(x.sec), 0).toFixed(2),
+                ) +
+                " 秒"
+          }}
+          · {{ view.status }}
+        </p>
         <template v-if="selected">
-          <p>从 v{{ selected.data.version }} 至当前稿的主要变化</p>
-          <div v-for="line in changes" class="delta">{{ line }}</div>
-          <small v-if="!changes.length">对比字段无变化</small>
-          <div v-if="selected.data.type === '脚本'" class="script-copy">
-            {{
-              [selected.data.visual, selected.data.body]
-                .filter(Boolean)
-                .join("\n") || "空白脚本"
-            }}
-          </div>
-          <div
-            v-for="(s, i) in selected.data.shots"
-            :key="s.id"
-            class="shot-copy"
+          <h3>v{{ view.version }} · {{ label(selected) }}</h3>
+          <small
+            >{{ selected.imported ? "导入人" : "创建人" }}
+            {{ author(selected) }}　{{
+              new Date(selected.at).toLocaleString("zh-CN")
+            }}</small
           >
-            <img v-if="s.images[s.rev]" :src="src(s.images[s.rev])" alt="" />
-            <div>
-              <b>{{ i + 1 }}　{{ s.title || "未命名" }} · {{ s.sec }}s</b>
-              <div>{{ s.voice || s.desc }}</div>
-            </div>
-          </div>
-        </template>
-        <template v-else>
-          <p>
-            {{ doc.type }} ·
-            {{
-              doc.type === "脚本"
-                ? doc.body.length + " 字"
-                : doc.shots.length + " 个镜头"
-            }}
-            · {{ doc.status }}
+          <p
+            v-if="selected.note && selected.note !== label(selected)"
+            class="notes"
+          >
+            {{ selected.note }}
           </p>
+          <details>
+            <summary>与当前稿的变化 · {{ changes.length }} 项</summary>
+            <div v-for="line in changes" class="delta">{{ line }}</div>
+            <small v-if="!changes.length">对比字段无变化</small>
+          </details>
+        </template>
+        <template v-else-if="!disabled">
           <label
-            >版本说明<input
-              placeholder="例如：客户初审稿"
-              v-model="note"
+            >版本名称<input
+              v-model="name"
               maxlength="80"
+              :disabled="busy"
+              :placeholder="'版本 ' + doc.version"
           /></label>
+          <label
+            >修改说明<textarea
+              v-model="note"
+              maxlength="1000"
+              :disabled="busy"
+              rows="3"
+              placeholder="例如，调整开场节奏，补充产品特写"
+            />
+          </label>
           <p>
-            保存当前内容与评论为 v{{ doc.version }}，继续编辑 v{{
-              doc.version + 1
-            }}。{{
-              demo ? "历史仅保存在此浏览器的当前站点。" : "历史由服务器保存。"
+            保存为 v{{ doc.version }} 后，继续编辑 v{{ doc.version + 1 }}。{{
+              demo ? "仅保存在当前浏览器。" : "评论独立保存，不随快照回滚。"
             }}
           </p>
         </template>
-      </div>
+        <div v-if="view.type === '脚本'" class="script-copy">
+          <div v-if="view.dual || view.visual">
+            <b>画面</b>
+            <p>{{ view.visual || "暂无画面" }}</p>
+          </div>
+          <div>
+            <b>正文</b>
+            <p>{{ view.body || "空白脚本" }}</p>
+          </div>
+        </div>
+        <article v-for="(s, i) in view.shots" :key="s.id" class="shot-copy">
+          <img
+            v-if="s.images[s.rev]"
+            :src="src(s.images[s.rev])"
+            loading="lazy"
+            :alt="'镜头 ' + (i + 1)"
+          />
+          <div v-else class="empty">暂无画面</div>
+          <div>
+            <b>{{ i + 1 }}　{{ s.title || "未命名" }} · {{ s.sec }} 秒</b>
+            <template v-for="(title, k) in fields"
+              ><div v-if="k !== 'title' && k !== 'sec' && s[k]">
+                <small>{{ title }}　</small>{{ s[k] }}
+              </div></template
+            >
+            <div v-if="s.angle"><small>机位　</small>{{ s.angle }}</div>
+            <details v-if="s.prompt">
+              <summary>画面提示词</summary>
+              {{ s.prompt }}
+            </details>
+          </div>
+        </article>
+      </section>
     </div>
     <div v-if="error" role="alert">{{ error }}</div>
     <div class="row actions">
       <small class="grow">{{
-        selected
-          ? "恢复前自动保存当前稿。内容与评论一并还原，状态回到草稿。"
+        selected && !disabled
+          ? demo
+            ? "恢复前自动保存当前稿。"
+            : "恢复前会自动保存当前稿，评论保持不变。"
           : history.length + " 份历史快照"
       }}</small>
-      <button class="black" :disabled="busy || disabled" @click="commit">
+      <button v-if="!disabled" class="black" :disabled="busy" @click="commit">
         <RotateCcw v-if="selected" /><Check v-else />{{
-          selected ? "恢复为 v" + (doc.version + 1) : "保存并创建新版"
+          selected
+            ? "从 v" + selected.data.version + " 恢复为新稿"
+            : "保存并创建新版"
         }}
       </button>
     </div>
@@ -235,7 +332,8 @@ async function commit() {
 </template>
 <style scoped>
 .history-box {
-  width: min(710px, 94vw);
+  width: min(940px, 95vw);
+  max-height: 92dvh;
   padding: 0;
   color: #242423;
   border: 0;
@@ -247,92 +345,163 @@ async function commit() {
 .history-box::backdrop {
   background: #1e201f59;
 }
+.history-box[open] {
+  display: flex;
+  flex-direction: column;
+}
 .heading,
 .actions {
-  padding: 13px 20px;
+  padding: 14px 20px;
   flex-wrap: wrap;
 }
 .heading {
-  font-size: 15px;
+  font-size: 16px;
 }
 .actions small {
   flex: 1 1 160px;
 }
 .history-body {
   display: grid;
-  grid-template-columns: 205px 1fr;
+  grid-template-columns: 245px minmax(0, 1fr);
   border-block: 1px solid var(--line);
+  height: 64dvh;
+  min-height: 0;
 }
 .revisions,
 .summary {
-  padding: 18px;
   overflow: auto;
-  max-height: 52vh;
   overflow-wrap: anywhere;
+  min-height: 0;
 }
 .revisions {
-  background: #fafaf8;
-  padding: 10px;
+  background: #f8f8f5;
+  padding: 12px;
 }
 .revisions button {
-  width: 100%;
   display: grid;
-  justify-content: start;
+  width: 100%;
   text-align: left;
+  justify-content: start;
+  gap: 5px;
   white-space: normal;
-  gap: 3px;
-  padding: 10px;
+  padding: 12px;
+  margin-bottom: 4px;
+  border-radius: 8px;
 }
 .revisions button.active {
-  background: #ebeae4;
+  background: #e7e8e2;
+  font-weight: 600;
 }
-.summary input {
+.revisions small,
+.summary small {
+  color: #696b66;
+}
+.summary {
+  padding: 20px;
+}
+.summary label {
+  display: block;
+  font-weight: 600;
+  margin: 15px 0;
+}
+.history-box input,
+.summary textarea {
   display: block;
   width: 100%;
-  border: 1px solid #ccc;
-  border-radius: 6px;
-  margin-top: 6px;
-  padding: 9px;
+  border: 1px solid #deded9;
+  background: white;
+  border-radius: 7px;
+  padding: 10px;
+  margin: 6px 0 14px;
+  font-weight: 400;
+}
+.summary textarea {
+  resize: vertical;
+}
+.badge {
+  padding: 4px 8px;
+  font-size: 12px;
+  background: #f1f2ed;
+  border-radius: 7px;
 }
 .summary p {
-  color: #62625f;
+  color: #63655f;
+  white-space: pre-wrap;
 }
-.delta {
-  padding: 3px 0;
+.summary summary {
+  cursor: pointer;
+  color: #456086;
+  padding: 6px 0;
 }
 .shot-copy,
 .script-copy {
   border-top: 1px solid var(--line);
-  padding: 10px 0;
+  padding: 14px 0;
   display: flex;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 14px;
+  margin-top: 10px;
   white-space: pre-wrap;
+  line-height: 1.8;
 }
-.shot-copy img {
-  width: 88px;
-  height: 50px;
-  object-fit: cover;
-  border-radius: 4px;
+.shot-copy small {
+  display: inline;
+  color: #676861;
+}
+.shot-copy > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shot-copy img,
+.empty {
+  flex: none;
+  width: 38%;
+  aspect-ratio: 16/9;
+  object-fit: contain;
+  align-self: flex-start;
+  border-radius: 7px;
+  background: #f4f4f0;
+}
+.empty {
+  display: grid;
+  place-items: center;
+  color: #85857e;
+}
+.script-copy > div {
+  flex: 1;
+  min-width: 0;
 }
 [role="alert"] {
   color: #a42912;
-  padding: 10px 20px;
+  padding: 8px 16px;
 }
-@media (max-width: 600px) {
+@media (max-width: 650px) {
   .history-body {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    height: 68dvh;
   }
   .revisions {
-    display: flex;
-    max-height: 100px;
+    max-height: 21dvh;
+    flex: none;
+    padding: 7px;
   }
   .revisions button {
-    flex: none;
-    width: 145px;
+    padding: 7px;
   }
   .summary {
-    max-height: 40vh;
+    padding: 12px;
+  }
+  .shot-copy {
+    flex-direction: column;
+  }
+  .shot-copy img,
+  .empty {
+    width: 100%;
+    max-height: 170px;
+  }
+  .heading,
+  .actions {
+    padding: 9px 12px;
   }
 }
 </style>

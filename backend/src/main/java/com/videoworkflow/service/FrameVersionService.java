@@ -14,20 +14,22 @@ import static org.springframework.http.HttpStatus.*;
 @Service
 @Transactional
 public class FrameVersionService {
+  private final AuthService auth;
   private final FrameService frames;
   private final FrameAssetService assets;
   private final FrameVersionRepository history;
   private final ObjectMapper json;
 
-  public FrameVersionService(FrameService frames,FrameAssetService assets,
+  public FrameVersionService(AuthService auth, FrameService frames,FrameAssetService assets,
       FrameVersionRepository history,ObjectMapper json) {
+    this.auth = auth;
     this.frames = frames;
     this.assets = assets;
     this.history = history;
     this.json = json;
   }
 
-  public record Command(String workspaceId, Long revision, String note, Integer restore) {}
+  public record Command(String workspaceId, Long revision, String note, Integer restore, String name) {}
   public record Result(long revision,ObjectNode data) {}
 
   private ObjectNode parse(FrameVersion row) {
@@ -46,14 +48,29 @@ public class FrameVersionService {
         .stream().map(this::parse).toList();
   }
 
-  private void snapshot(FrameWorkspace space,ObjectNode doc,String note) { snapshot(space,doc,note,false); }
-  private void snapshot(FrameWorkspace space,ObjectNode doc,String note,boolean imported) {
+  private String clean(String text, int max) {
+    String value = Objects.toString(text, "").strip();
+    if (value.length() > max) throw new ResponseStatusException(BAD_REQUEST, "版本名称或说明过长");
+    return value;
+  }
+
+  private void snapshot(FrameWorkspace space, ObjectNode doc, String note) {
+    snapshot(space, doc, note, note, false);
+  }
+  private void snapshot(FrameWorkspace space,ObjectNode doc,String name,String note,boolean imported) {
     var row = new FrameVersion();
     row.workspace = space;
     row.docId = doc.path("id").asText();
     row.versionNo = doc.path("version").asInt(1);
-    var value = json.createObjectNode().put("note",note).put("at",System.currentTimeMillis())
-        .put("authorId",frames.actorId());
+    var creator = auth.current();
+    String label = clean(name, 80);
+    var value = json.createObjectNode()
+        .put("name", label.isBlank() ? "版本 " + row.versionNo : label)
+        .put("note", clean(note, 1000))
+        .put("at", System.currentTimeMillis())
+        .put("authorId", creator.id)
+        .put("authorName", creator.displayName)
+        .put("imported", imported);
     var copy=doc.deepCopy();
     if(!imported) {
       copy.putArray("comments");
@@ -82,7 +99,7 @@ public class FrameVersionService {
           || !data.path("shots").isArray())
         throw new ResponseStatusException(BAD_REQUEST,"只能为导入的新文档附带历史");
       assets.validate(data,space,true);
-      snapshot(space,data,snapshot.path("note").asText(),true);
+      snapshot(space, data, snapshot.path("name").asText(""), snapshot.path("note").asText(""), true);
     }
     return Map.of("revision",frames.save(input.state()));
   }
@@ -94,7 +111,11 @@ public class FrameVersionService {
     var state = frames.read();
     var current = doc(state,id);
     int next = current.path("version").asInt(1)+1;
-    snapshot(space,current,input.restore()==null ? input.note() : "恢复前自动保存");
+    if (input.restore() == null) {
+      snapshot(space, current, input.name(), input.note(), false);
+    } else {
+      snapshot(space, current, "恢复前自动保存");
+    }
     if (input.restore()!=null) {
       var chosen = list(id).stream().filter(v -> v.path("data").path("version").asInt()==input.restore())
           .findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND,"历史版本不存在"));

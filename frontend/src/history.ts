@@ -3,7 +3,15 @@ import { versionCommand } from "./api/workspace";
 import { user } from "./api/auth";
 import type { Doc } from "./service";
 
-export type Snapshot = { data: Doc; at: number; note: string };
+export type Snapshot = {
+  data: Doc;
+  at: number;
+  note: string;
+  name?: string;
+  authorId?: string;
+  authorName?: string;
+  imported?: boolean;
+};
 function openHistory(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(
@@ -41,9 +49,10 @@ export async function archive(
   note: string,
   persist: () => void,
   at = Date.now(),
+  name = "",
 ) {
   if (!demo) {
-    await versionCommand(doc.id, note);
+    await versionCommand(doc.id, note, undefined, name);
     persist();
     return;
   }
@@ -52,7 +61,15 @@ export async function archive(
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("versions", "readwrite");
-      const add = tx.objectStore("versions").add({ data, at, note });
+      const add = tx
+        .objectStore("versions")
+        .add({
+          data,
+          at,
+          note,
+          name,
+          authorName: user.value?.displayName || "本机用户",
+        });
       add.onsuccess = () => {
         try {
           persist();

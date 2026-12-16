@@ -20,6 +20,7 @@ import { fields, stamp } from "../service";
 import { src } from "../storage/media";
 import { useDiscussion, type Note } from "./useDiscussion";
 import ActorLine from "./ActorLine.vue";
+import Version from "../Version.vue";
 import Comments from "../Comments.vue";
 import CommentBadge from "./CommentBadge.vue";
 import ReviewAccess from "./ReviewAccess.vue";
@@ -164,7 +165,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         ><ChevronLeft />返回</router-link
       >
       <b class="doc-title">{{ doc.name }}</b
-      ><small>v{{ doc.version }}</small
+      ><Version v-if="!external" :doc="doc" disabled /><small v-else
+        >v{{ doc.version }}</small
       ><span class="grow" />
       <div class="row zoom">
         <button title="缩小" @click="resize(-1)"><Minus /></button

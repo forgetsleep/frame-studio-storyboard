@@ -1,4 +1,6 @@
-# 绘镜 Storyboard · 4F
+# 绘镜 Storyboard · 4E-1
+
+[版本管理与只读预览](docs/4E-1.md) · 运行 `bash ./验收4E-1.command` 打开独立验收环境。
 
 [动态分镜与调时](docs/4F.md) · 运行 `bash ./验收4F.command` 进入独立验收。
 

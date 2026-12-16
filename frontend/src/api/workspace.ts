@@ -98,6 +98,7 @@ export async function versionCommand(
   id: string,
   note: string,
   restore?: number,
+  name?: string,
 ) {
   const data = workspaceData;
   if (!data) throw Error("工作空间尚未加载");
@@ -115,6 +116,7 @@ export async function versionCommand(
       revision: state.revision,
       note,
       restore,
+      name,
     });
     if (sent !== generation)
       throw Error("版本已写入，编辑期间内容有变化，请备份后刷新");

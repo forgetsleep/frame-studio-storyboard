@@ -152,7 +152,7 @@ try {
   await l(".data input").first().blur();
   await saved();
   await title("版本");
-  await click(".revisions button:nth-child(2)");
+  await click(".revisions button:nth-of-type(2)");
   await snap("05-history");
   await click(".history-box .actions .black");
   await l(".history-box").waitFor({ state: "hidden" });

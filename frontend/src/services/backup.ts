@@ -328,7 +328,8 @@ export async function restore(bytes: Uint8Array, d: State) {
     ],
   };
   if (demo) {
-    for (const v of pack.history) await archive(v.data, v.note, () => {}, v.at);
+    for (const v of pack.history)
+      await archive(v.data, v.note, () => {}, v.at, v.name);
     localStorage.setItem("huijing2", JSON.stringify(next));
   } else await importDraft(d, next, pack.history);
   Object.assign(d, next);

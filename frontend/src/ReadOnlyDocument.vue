@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Doc } from "./service";
 import { provideDiscussion } from "./review/useDiscussion";
+import Version from "./Version.vue";
 import ReviewWorkspace from "./review/ReviewWorkspace.vue";
 const props = defineProps<{ doc: Doc }>();
 if (props.doc.type === "分镜") provideDiscussion(props.doc.id);
@@ -10,6 +11,7 @@ if (props.doc.type === "分镜") provideDiscussion(props.doc.id);
   <main v-else class="reading">
     <router-link :to="'/project/' + doc.parent">‹ 返回项目</router-link>
     <h2>{{ doc.name }}</h2>
+    <Version :doc="doc" disabled />
     <small>只读脚本 · {{ doc.status }}</small>
     <div class="columns">
       <p v-if="doc.dual">{{ doc.visual }}</p>
