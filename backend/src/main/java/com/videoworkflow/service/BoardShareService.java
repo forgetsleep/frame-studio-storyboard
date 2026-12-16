@@ -62,6 +62,7 @@ public class BoardShareService {
       var entry = json.valueToTree(link);
       var view = (ObjectNode)entry;
       view.remove(List.of("passwordHash","documentKey"));
+      view.set("appearance",appearance(link));
       view.put("protectedByPassword",link.passwordHash!=null);
       if (link.revoked || link.expires <= System.currentTimeMillis()) view.remove("ticket");
       view.set("responses",json.valueToTree(responses.findTop50ByLinkIdOrderByCreatedAtDesc(link.id)));
@@ -96,6 +97,55 @@ public class BoardShareService {
     return Map.of("id",link.id);
   }
 
+  public record Option(String key, JsonNode value) {}
+
+  private ObjectNode appearance(BoardShare link) {
+    var defaults = json.createObjectNode().put("grid",true).put("numbers",true)
+        .put("labels",true).put("icons",true).put("version",true).put("status",false)
+        .put("dark",false).put("borders",false).put("playback",false).put("count","off");
+    if (link.appearance != null) defaults.setAll((ObjectNode)parse(link.appearance));
+    return defaults;
+  }
+
+  public Object update(String id, String key, Option option) {
+    var doc = managed(id);
+    var link = links.findById(key).filter(l -> doc.id.equals(l.documentKey))
+        .orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
+    if (link.revoked || link.expires <= System.currentTimeMillis()) throw unavailable();
+    String field = text(option.key);
+    var value = option.value;
+    var options = appearance(link);
+    if (value == null) throw new ResponseStatusException(BAD_REQUEST);
+    if (field.equals("password")) {
+      if (!value.isTextual()) throw new ResponseStatusException(BAD_REQUEST);
+      String pass = value.textValue();
+      if (!pass.isEmpty() && (pass.strip().length()<8 || pass.getBytes(StandardCharsets.UTF_8).length>72))
+        throw new ResponseStatusException(BAD_REQUEST,"密码至少 8 个字符，最多 72 字节");
+      link.passwordHash = pass.isEmpty() ? null : encoder.encode(pass);
+    } else if (field.equals("count")) {
+      if (!Set.of("off","all","title","voice","desc","sound","sub","dialogue").contains(value.asText()))
+        throw new ResponseStatusException(BAD_REQUEST);
+      options.put("count",value.asText());
+    } else {
+      if (!value.isBoolean()) throw new ResponseStatusException(BAD_REQUEST);
+      boolean enabled = value.booleanValue();
+      switch (field) {
+        case "approval" -> {
+          if (enabled && link.pinned==null) throw new ResponseStatusException(BAD_REQUEST,"审批需要固定版本");
+          link.approval = enabled;
+        }
+        case "commenting" -> link.commenting = enabled;
+        case "downloads" -> link.downloads = enabled;
+        default -> {
+          if (!options.path(field).isBoolean()) throw new ResponseStatusException(BAD_REQUEST);
+          options.put(field,enabled);
+        }
+      }
+    }
+    link.appearance = options.toString();
+    return Map.of("updated",true);
+  }
+
   public Object revoke(String id,String key) {
     var doc = managed(id);
     var link = links.findById(key).filter(l -> doc.id.equals(l.documentKey))
@@ -128,11 +178,11 @@ public class BoardShareService {
 
   private void unlock(BoardShare link,Request req,HttpSession session) {
     String key = "share."+link.id;
-    if (link.passwordHash==null || Boolean.TRUE.equals(session.getAttribute(key))) return;
+    if (link.passwordHash==null || link.passwordHash.equals(session.getAttribute(key))) return;
     if (req.password!=null && !req.password.isEmpty()) {
       limit(link.id);
       if (req.password.getBytes(StandardCharsets.UTF_8).length<=72 && encoder.matches(req.password,link.passwordHash)) {
-        session.setAttribute(key,true);
+        session.setAttribute(key,link.passwordHash);
         return;
       }
     }
@@ -188,6 +238,9 @@ public class BoardShareService {
     var out=json.createObjectNode().put("name",data.path("name").asText()).put("version",version)
         .put("fixed",link.pinned!=null).put("expires",link.expires).put("commenting",link.commenting)
         .put("approval",link.approval).put("downloads",link.downloads);
+    var options = appearance(link);
+    out.set("appearance",options);
+    if (options.path("status").asBoolean()) out.put("status", data.path("status").asText());
     var visible=out.putArray("shots");
     var hidden=new HashSet<String>();
     data.path("hidden").forEach(n -> hidden.add(n.asText()));

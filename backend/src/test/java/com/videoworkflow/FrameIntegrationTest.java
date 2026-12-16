@@ -37,6 +37,7 @@ class FrameIntegrationTest {
       schema += Files.readString(Path.of("../database/migrations/h2/V5__inviter.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V6__notifications.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V7__board_shares.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V8__share_appearance.sql"));
       for (String query : schema.split(";"))
         if (!query.isBlank()) statement.execute(query);
     }
@@ -64,6 +65,10 @@ class FrameIntegrationTest {
       server.call(post(links), Map.of("days",1),200);
       ticket=server.call(get(links),null,200).at("/0/ticket").asText();
       assertEquals(64,ticket.length());
+      String link = links+"/"+server.call(get(links),null,200).at("/0/id").asText();
+      server.call(put(link),Map.of("key","dark","value",true),200);
+      server.call(put(link),Map.of("key","approval","value",true),400);
+      server.call(put(link),Map.of("key","ticket","value",true),400);
       server.call(put(URL),state,409);
       state = read();
       assertEquals(2,state.get("projects").size());
@@ -86,6 +91,7 @@ class FrameIntegrationTest {
     try (var context = server.open(root,"validate")) {
       var request = Map.of("ticket",ticket,"action","view");
       var shared = server.call(post("/api/guest/board"),request,200);
+      assertTrue(shared.at("/appearance/dark").asBoolean());
       assertEquals(2,shared.path("shots").size());
       assertFalse(shared.toString().contains("保留"));
       server.call(post("/api/guest/board"),Map.of("ticket",ticket,"action","download","version",1),403);

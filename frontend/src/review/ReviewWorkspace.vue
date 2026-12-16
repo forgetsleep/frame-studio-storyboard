@@ -472,14 +472,21 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   height: 56px;
   position: relative;
 }
+.review-tabs {
+  background: #f8f8f5;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 12px 16px 0;
+  padding: 4px;
+  height: 46px;
+}
 .review-tabs button {
   height: 100%;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 7px;
   color: #777872;
 }
 .review-tabs .current {
-  border-color: #222;
+  background: #eaeae5;
   color: #222;
   font-weight: 600;
 }

@@ -1,9 +1,26 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
+import type { Appearance } from "./appearance";
+import {
+  Play,
+  Pause,
+  ChevronLeft,
+  ChevronRight,
+  Mic,
+  Users,
+  Camera,
+  Film,
+  Headphones,
+  MessageSquare,
+  Type,
+  Move,
+} from "lucide-vue-next";
+import { computed, ref, onMounted, onUnmounted } from "vue";
 import { Clapperboard, LockKeyhole, Download } from "lucide-vue-next";
 import { api, ApiError } from "../api/client";
 import { fields } from "../service";
 type Board = {
+  appearance: Appearance;
+  status?: string;
   name: string;
   version: number;
   expires: number;
@@ -31,7 +48,60 @@ const board = ref<Board>(),
   message = ref("");
 let timer = 0,
   disposed = false;
+const icons = {
+  voice: Mic,
+  dialogue: MessageSquare,
+  camera: Move,
+  desc: Film,
+  size: Camera,
+  cast: Users,
+  sound: Headphones,
+  sub: Type,
+  title: Type,
+  sec: Film,
+};
+const position = ref(0),
+  playing = ref(false);
+let clock = 0;
+const options = computed(() => board.value?.appearance);
+const focus = computed(() => playing.value || !options.value?.grid);
+function stop() {
+  clearTimeout(clock);
+  playing.value = false;
+}
+function go(i: number) {
+  const shots = board.value?.shots;
+  if (!shots?.[i]) return;
+  position.value = i;
+  clearTimeout(clock);
+  if (playing.value)
+    clock = window.setTimeout(
+      () => {
+        if (i + 1 === shots.length) stop();
+        else go(i + 1);
+      },
+      Math.max(0.1, Number(shots[i].sec) || 3) * 1000,
+    );
+}
+function play() {
+  if (playing.value) return stop();
+  playing.value = true;
+  go(position.value === board.value!.shots.length - 1 ? 0 : position.value);
+}
+const words = computed(() => {
+  const mode = options.value?.count;
+  if (!board.value || !mode || mode === "off") return "";
+  const keys =
+    mode === "all" ? Object.keys(fields).filter((k) => k !== "sec") : [mode];
+  const text = board.value.shots
+    .flatMap((s) => keys.map((k) => s[k] || ""))
+    .join(" ");
+  const n = text.replace(/(\p{Script=Han})/gu, " $1 ").match(/[\p{L}\p{N}]+/gu);
+  return (n?.length ?? 0) + " 字";
+});
 function clear() {
+  stop();
+  position.value = 0;
   board.value?.shots.forEach((s) => {
     if (s.url) URL.revokeObjectURL(s.url);
   });
@@ -158,7 +228,10 @@ function download() {
 onMounted(openBoard);
 </script>
 <template>
-  <main class="guest">
+  <main
+    class="guest"
+    :class="{ night: options?.dark, outlined: options?.borders }"
+  >
     <div class="bar">
       <Clapperboard /> 绘镜 <span>客户审阅</span
       ><button
@@ -188,18 +261,52 @@ onMounted(openBoard);
         {{ locked ? "打开分镜" : "重新加载" }}
       </button>
     </form>
-    <template v-else>
+    <template v-else-if="options">
       <div class="intro">
         <h1>{{ board.name }}</h1>
         <p>
-          v{{ board.version }} · {{ board.fixed ? "固定版本" : "当前稿" }}　{{
+          <span v-if="options.version">v{{ board.version }} · </span
+          >{{ board.fixed ? "固定版本" : "当前稿" }}　{{
             board.shots.length
           }}
-          个镜头　{{ new Date(board.expires).toLocaleString() }} 到期
+          个镜头　{{ board.status }}　{{ words }}　{{
+            new Date(board.expires).toLocaleString("zh-CN")
+          }}
+          到期
         </p>
       </div>
-      <div class="guest-grid">
-        <article v-for="(s, i) in board.shots" :key="i">
+      <div
+        class="row controls"
+        v-if="board.shots.length && (focus || options.playback)"
+      >
+        <button v-if="options.playback" class="black" @click="play">
+          <Pause v-if="playing" /><Play v-else />{{
+            playing ? "暂停" : "播放分镜"
+          }}
+        </button>
+        <template v-if="focus"
+          ><button
+            title="上一镜头"
+            :disabled="!position"
+            @click="go(position - 1)"
+          >
+            <ChevronLeft />
+          </button>
+          <span>{{ position + 1 }} / {{ board.shots.length }}</span>
+          <button
+            title="下一镜头"
+            :disabled="position === board.shots.length - 1"
+            @click="go(position + 1)"
+          >
+            <ChevronRight /></button
+        ></template>
+      </div>
+      <div class="guest-grid" :class="{ single: focus }">
+        <article
+          v-show="!focus || i === position"
+          v-for="(s, i) in board.shots"
+          :key="i"
+        >
           <img
             v-if="s.sample || s.url"
             :src="s.sample || s.url"
@@ -209,11 +316,19 @@ onMounted(openBoard);
             {{ s.picture ? "画面加载中或不可用" : "暂无画面" }}
           </div>
           <section>
-            <strong>{{ i + 1 }}　{{ s.title || "未命名镜头" }}</strong
+            <strong
+              ><span v-if="options.numbers">{{ i + 1 }}　</span
+              ><span v-if="options.labels">{{
+                s.title || "未命名镜头"
+              }}</span></strong
             ><small v-if="s.sec">{{ s.sec }} 秒</small>
             <template v-for="(v, k) in fields"
               ><p v-if="k !== 'title' && k !== 'sec' && s[k]">
-                <b>{{ v }}</b
+                <component
+                  v-if="options.icons"
+                  :is="icons[k]"
+                  aria-hidden="true"
+                /><b>{{ v }}</b
                 >{{ s[k] }}
               </p></template
             >
@@ -260,6 +375,42 @@ onMounted(openBoard);
   </main>
 </template>
 <style scoped>
+.controls {
+  margin: 0 0 14px;
+}
+.guest-grid.single {
+  display: block;
+  max-width: 940px;
+  margin: auto;
+}
+.single img,
+.single .blank {
+  max-height: 59dvh;
+}
+article p svg {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.outlined img,
+.outlined .blank {
+  border: 2px solid currentColor;
+}
+.guest.night {
+  background: #171819;
+  color: #f6f6f4;
+  color-scheme: dark;
+}
+.night :is(.bar button, article, .reply, .blank, img, .soft) {
+  background: #262829;
+  color: white;
+  border-color: #484b4d;
+}
+.night :is(.intro p, b, small, .bar span, [role="status"]) {
+  color: #c4c7c9;
+}
+.night :is(article p, .bar) {
+  border-color: #444;
+}
 .guest {
   height: 100dvh;
   overflow: auto;

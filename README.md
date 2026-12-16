@@ -1,6 +1,7 @@
-# 绘镜 Storyboard · 4F-1
+# 绘镜 Storyboard · 4F-1R
 
-[免登录审阅链接](docs/4F-1.md) · 运行 `bash ./验收4F-1.command` 打开隔离验收环境。手工管理的数据库需先应用 V7。
+[分享设置与客户预览](docs/4F-1R.md)
+[免登录审阅链接](docs/4F-1.md) · 运行 `bash ./验收4F-1.command` 打开隔离验收环境。手工管理的数据库需依次应用 V7、V8。
 
 [恢复与撤回保护](docs/4E-3.md) · 运行 `bash ./验收4E-3.command` 打开独立验收环境。
 

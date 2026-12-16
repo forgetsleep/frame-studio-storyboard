@@ -17,4 +17,6 @@ public class BoardShare extends Base {
   public boolean commenting;
   public boolean approval;
   public boolean downloads;
+  @Column(columnDefinition="longtext")
+  public String appearance;
 }

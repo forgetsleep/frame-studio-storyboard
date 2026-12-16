@@ -56,6 +56,25 @@ export async function checkShares({
     await panel.getByLabel(label, { exact: true }).check();
   await panel.getByText("创建审阅链接").click();
   const href = await panel.getByLabel("免登录链接").inputValue();
+  assert.equal(
+    await panel.getByText("客户视角预览").getAttribute("href"),
+    href,
+  );
+  const toggle = async (name) => {
+    await panel.getByRole("switch", { name, exact: true }).click();
+    await panel.getByText("设置已保存", { exact: true }).waitFor();
+  };
+  const dark = panel.getByRole("switch", { name: "深色模式" });
+  await toggle("深色模式");
+  await dark.evaluate((el) => el.blur());
+  assert.notEqual(
+    await dark.evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(24, 24, 24)",
+  );
+  await toggle("以网格展示");
+  await toggle("允许动态分镜播放");
+  await panel.getByLabel("字数统计").selectOption("title");
+  await panel.getByText("设置已保存", { exact: true }).waitFor();
   await shot(p, "23-分享设置");
   const guest = await browser.newPage({
     viewport: { width: 1100, height: 800 },
@@ -78,6 +97,13 @@ export async function checkShares({
   await guest.waitForFunction(() =>
     Array.from(document.images).every((i) => i.naturalWidth > 0),
   );
+  await guest.locator(".guest.night .single").waitFor();
+  assert.equal(await guest.locator("article:visible").count(), 1);
+  await guest.getByTitle("下一镜头").click();
+  await guest.getByText("2 / 3").waitFor();
+  await guest.getByText("播放分镜").click();
+  await guest.getByText("暂停").click();
+  assert.match(await guest.locator(".intro").innerText(), /\d+ 字/);
   await shot(guest, "24-访客审阅");
   await guest.getByLabel("访客姓名").fill("客户甲");
   await guest.getByLabel("反馈内容").fill("保留海浪声");
@@ -92,7 +118,7 @@ export async function checkShares({
   await guest.getByText("通过此版").click();
   await guest.getByText("反馈已提交给项目负责人").waitFor();
   await panel.getByTitle("刷新链接与反馈").click();
-  await panel.locator("summary").click();
+  await panel.locator(".responses summary").click();
   await panel.getByText(/开场通过/).waitFor();
   await panel.getByText(/保留海浪声/).waitFor();
   const links = root + "/links?space=" + team;
@@ -102,6 +128,14 @@ export async function checkShares({
   const records = await call(p, links);
   const live = records.find((r) => r.label === "客户 B");
   assert.equal(live.responses.length, 0);
+  assert.equal(live.appearance.dark, false);
+  await toggle("允许评论");
+  await guest.reload();
+  await guest.getByText("通过此版").waitFor();
+  assert.equal(await guest.getByText("发送评论").count(), 0);
+  await toggle("允许评论");
+  await guest.reload();
+  await guest.getByText("发送评论").waitFor();
   const viewer = await browser.newPage({
     viewport: { width: 390, height: 700 },
   });
@@ -129,9 +163,28 @@ export async function checkShares({
     });
     assert.equal(r.status(), 403);
   }
+  if (!manual) {
+    await panel.getByTitle("刷新链接与反馈").click();
+    const choice = panel.getByLabel("选择客户链接");
+    await choice.selectOption(live.id);
+    assert.equal(await dark.getAttribute("aria-checked"), "false");
+    await choice.selectOption(records.find((r) => r.label === "客户 A").id);
+    assert.equal(await dark.getAttribute("aria-checked"), "true");
+    await panel.getByText("修改", { exact: true }).click();
+    await panel
+      .getByPlaceholder("新密码，至少 8 个字符")
+      .fill("rotated-test-pass");
+    await panel.getByText("保存密码").click();
+    await panel.getByText("设置已保存", { exact: true }).waitFor();
+    await guest.reload();
+    await pwd.waitFor();
+    await pwd.fill("rotated-test-pass");
+    await guest.getByText("打开分镜").click();
+    await guest.getByText("发送评论").waitFor();
+  }
   if (manual) {
     await panel.getByTitle("刷新链接与反馈").click();
-    await panel.getByText("客户 B", { exact: true }).waitFor();
+    await panel.getByLabel("选择客户链接").waitFor();
     await p.bringToFront();
   }
   if (!manual) {

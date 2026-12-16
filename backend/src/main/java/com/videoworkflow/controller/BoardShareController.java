@@ -20,6 +20,11 @@ public class BoardShareController {
     return shares.create(doc, input);
   }
 
+  @PutMapping(ROOT + "/{id}")
+  public Object update(@PathVariable String doc, @PathVariable String id, @RequestBody Option option) {
+    return shares.update(doc, id, option);
+  }
+
   @DeleteMapping(ROOT + "/{id}")
   public Object revoke(@PathVariable String doc, @PathVariable String id) {
     return shares.revoke(doc, id);
