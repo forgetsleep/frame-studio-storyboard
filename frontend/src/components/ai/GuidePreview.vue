@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted, watch, nextTick } from "vue";
+import { ref, computed, onUnmounted, watch } from "vue";
 import { Play, Pause, Download, Sparkles } from "lucide-vue-next";
 import type { Shot } from "../../service";
 import { guide } from "../../services/guide";
@@ -179,7 +179,7 @@ function cancel() {
   stop();
 }
 onUnmounted(cancel);
-async function paint() {
+async function paint(firstOnly: boolean) {
   stop();
   notice.value = "正在检查绘图服务…";
   painting.value = true;
@@ -193,22 +193,29 @@ async function paint() {
       notice.value = "未配置绘图服务，仍可使用构图示意。";
       return;
     }
-    const todo = props.rows
+    const missing = props.rows
       .map((_, i) => i)
       .filter((i) => !props.rows[i].imageHistory.length);
+    const todo = firstOnly ? missing.slice(0, 1) : missing;
+    if (!todo.length) return;
     if (
       !window.confirm(
         "将向 " +
           service.name +
           " 发送 " +
           todo.length +
-          " 个镜头的描述和角色要求，可能产生费用。继续吗？",
+          " 个镜头的描述和角色要求" +
+          (service.references && !firstOnly
+            ? "，后续镜头还会发送首镜参考图"
+            : "") +
+          "。可能产生费用，取消后已提交的请求仍可能计费。继续吗？",
       )
     ) {
       notice.value = "";
       return;
     }
     for (const i of todo) {
+      if (control.signal.aborted) return;
       const r = props.rows[i];
       notice.value =
         "正在绘制第 " + (i + 1) + " 镜，共 " + props.rows.length + " 镜";
@@ -247,11 +254,14 @@ async function paint() {
         prompt: r.prompt,
       });
     }
-    notice.value = "已生成整组画面";
+    if (firstOnly) {
+      seek(todo[0]);
+      notice.value = "首镜已生成。确认风格后可继续生成剩余镜头。";
+    } else notice.value = "已生成整组画面";
   } catch (e) {
     notice.value = control.signal.aborted
       ? "已停止，完成的画面已保留"
-      : "未能完成绘图，请检查图片代理与模型配置。可保留示意图或重试。";
+      : (e as Error).message + " 已有画面已保留。";
   } finally {
     painting.value = false;
     emit("busy", false);
@@ -318,16 +328,27 @@ async function paint() {
       <b>旁白</b>
       <p>{{ current.voice || "这一镜只留现场声。" }}</p>
       <button v-if="painting" @click="cancel">停止绘图</button>
-      <button
+      <div
         v-else-if="rows.some((r) => !r.imageHistory.length)"
-        class="soft"
-        :disabled="recording"
-        @click="paint"
+        class="render-actions"
       >
-        <Sparkles />AI 补齐画面
-      </button>
+        <button
+          v-if="!rows[0].imageHistory.length"
+          class="black"
+          :disabled="recording"
+          @click="paint(true)"
+        >
+          <Sparkles />先试画首镜
+        </button>
+        <button class="soft" :disabled="recording" @click="paint(false)">
+          AI 补齐画面
+        </button>
+      </div>
       <small role="status">{{
-        notice || "绘图需配置图片服务，未绘制的镜头使用构图示意。"
+        notice ||
+        (rows.every((r) => r.imageHistory.length)
+          ? "全部画面已生成。"
+          : "云端绘图可能收费。也可直接使用构图示意。")
       }}</small>
     </div>
   </div>
@@ -415,5 +436,10 @@ small {
   .strip button {
     min-width: 44px;
   }
+}
+.render-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 </style>

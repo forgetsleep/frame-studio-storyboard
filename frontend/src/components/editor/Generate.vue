@@ -15,7 +15,6 @@ const emit = defineEmits<{ use: [key: string] }>();
 const store = useStudio(),
   d = store.d,
   tab = defineModel<number>("tab", { default: 0 }),
-  count = ref(1),
   model = ref(""),
   busy = ref(false),
   generated = ref<string[]>([]),
@@ -94,8 +93,9 @@ async function models() {
       (p) => p.kind === "image",
     );
     if (!available.value.length) notify("未配置图片模型");
-  } catch {
-    notify("未配置同源模型代理");
+    if (available.value.length) model.value = available.value[0].name;
+  } catch (e) {
+    notify((e as Error).message);
   }
 }
 function chooseModel() {
@@ -170,6 +170,17 @@ onUnmounted(() => {
 async function run() {
   if (s.edit && !s.images[s.rev])
     return notify("请先保存当前画面，再进行局部修改");
+  if (
+    !confirm(
+      "将向 " +
+        model.value +
+        " 发送镜头描述" +
+        (s.edit ? "、当前画面" : "") +
+        (supports.value ? "和所选参考图" : "") +
+        "，生成 1 张图片可能产生费用。继续吗？",
+    )
+  )
+    return;
   busy.value = true;
   controller = new AbortController();
   try {
@@ -178,13 +189,13 @@ async function run() {
       negative: s.negative,
       edit: s.edit,
       ratio,
-      count: count.value,
+      count: 1,
       references:
         supports.value &&
         !available.value.some(
           (m) => m.name === model.value && m.references === false,
         )
-          ? await Promise.all(refs.value.map(dataURL))
+          ? await Promise.all(refs.value.slice(0, 3).map(dataURL))
           : [],
       image:
         s.edit && s.images[s.rev] ? await dataURL(s.images[s.rev]) : undefined,
@@ -198,7 +209,7 @@ async function run() {
         const arr = (v as { images: string[] }).images;
         if (
           !Array.isArray(arr) ||
-          arr.length !== count.value ||
+          arr.length !== 1 ||
           arr.some((url) => !/^data:image\/(png|jpeg|webp);base64,/.test(url))
         )
           throw Error();
@@ -381,15 +392,13 @@ async function run() {
         <input
           class="search grow"
           list="models"
-          placeholder="图片代理模型名称"
+          placeholder="点击读取模型"
           v-model="model"
           @input="chooseModel"
         /><button @click="models">读取模型</button
         ><datalist id="models">
           <option v-for="m in available">{{ m.name }}</option></datalist
-        ><select v-model="count">
-          <option v-for="n in 4" :value="n">{{ n }} 张</option>
-        </select>
+        ><small>每次生成 1 张</small>
       </div>
       <label
         ><input
@@ -398,7 +407,7 @@ async function run() {
           :disabled="
             available.some((m) => m.name === model && m.references === false)
           "
-        />模型支持参考图并允许发送</label
+        />允许发送前 3 张参考图</label
       >
       <small>{{
         !model

@@ -46,7 +46,14 @@ class FrameIntegrationTest {
     try (var context = server.open(root,"validate")) {
       server.mvc.perform(get(URL)).andExpect(status().isUnauthorized());
       assertTrue(server.call(get("/api/auth/setup"),null,200).get("needsSetup").asBoolean());
+      server.call(get("/api/ai/providers"),null,401);
       assertEquals("MANAGER", register("author").get("role").asText());
+      var models=server.call(get("/api/ai/providers"),null,200);
+      assertTrue(models.path("providers").isEmpty());
+      server.mvc.perform(post("/api/ai/images/generate").session(server.session))
+          .andExpect(status().isForbidden());
+      server.call(post("/api/ai/images/generate"),Map.of("model","gemini-3.1-flash-image",
+          "confirmed",true,"payload",Map.of("prompt","test","count",1)),503);
       server.mvc.perform(put(URL).session(server.session)).andExpect(status().isForbidden());
       server.call(put("/api/auth/profile"),Map.of("displayName","导演"),200);
       assertEquals("导演",server.call(get("/api/auth/me"),null,200).get("displayName").asText());
@@ -105,6 +112,8 @@ class FrameIntegrationTest {
           "password","second-test-password"),200);
       server.session = null;
       assertEquals("MEMBER", register("other").get("role").asText());
+      server.call(post("/api/ai/images/generate"),Map.of(),403);
+      server.call(post("/api/ai/images/refine"),Map.of(),403);
       assertTrue(read().get("projects").isEmpty());
       server.call(put(URL),state,403);
       server.call(post("/api/auth/logout"),null,200);

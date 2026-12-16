@@ -19,7 +19,7 @@ public class StudioModels {
   public record Choice(String id, String model, boolean available) {}
   private final boolean enabled;
   private final ObjectMapper json;
-  private final Path keyPath;
+  private final Path keyPath = Path.of(System.getProperty("user.home"), ".config", "frame-studio", "gemini.key");
   private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
       .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
   private static final String LOCAL = "qwen3:4b";
@@ -31,11 +31,13 @@ public class StudioModels {
   public StudioModels(ObjectMapper json, @Value("${app.ai.dual:false}") boolean enabled) {
     this.enabled = enabled;
     this.json = json;
-    this.keyPath = Path.of(System.getProperty("user.home"), ".config", "frame-studio", "gemini.key");
   }
 
   private String key() {
-    if (!enabled) return "";
+    return enabled ? serverKey() : "";
+  }
+
+  String serverKey() {
     try {
       if (Files.isRegularFile(keyPath, LinkOption.NOFOLLOW_LINKS) && Files.size(keyPath)<512)
         return Files.readString(keyPath).strip();

@@ -1,3 +1,5 @@
+import { api } from "../api/client";
+import { user } from "../api/auth";
 import { reactive } from "vue";
 export const providers = [
   "本地演示 · 规则模板",
@@ -24,6 +26,7 @@ export async function request<T>(
   parse: (v: unknown) => T,
   ollama = false,
 ) {
+  const drawing = !ollama && path.startsWith("images/");
   const entry = reactive({
     model,
     at: new Date().toLocaleTimeString(),
@@ -37,11 +40,21 @@ export async function request<T>(
     );
     try {
       const combined = AbortSignal.any([signal, timeout]);
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (drawing) {
+        const actor = user.value?.id;
+        headers["X-CSRF-TOKEN"] = (
+          await api<{ token: string }>("/auth/csrf")
+        ).token;
+        if (actor) headers["X-Actor"] = actor;
+      }
       const result = await fetch(
         ollama ? "http://127.0.0.1:11434/api/generate" : "/api/ai/" + path,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           signal: combined,
           body: JSON.stringify(
             ollama
@@ -56,6 +69,7 @@ export async function request<T>(
               : {
                   model,
                   payload,
+                  confirmed: drawing || undefined,
                   temperature: options.temperature,
                   provider: path.startsWith("images/")
                     ? "image"
@@ -64,7 +78,14 @@ export async function request<T>(
           ),
         },
       );
-      if (!result.ok) throw Error("服务返回 " + result.status);
+      if (!result.ok) {
+        const detail = drawing ? await result.json().catch(() => null) : null;
+        throw Error(
+          "服务返回 " +
+            result.status +
+            (typeof detail?.message === "string" ? " · " + detail.message : ""),
+        );
+      }
       const data = await result.json();
       const output =
         !ollama && typeof data.jobId === "string"
@@ -81,7 +102,11 @@ export async function request<T>(
           : e instanceof Error && e.message.startsWith("服务")
             ? e.message
             : "服务不可用或结果格式错误，请检查模型、跨域与代理";
-      if (signal.aborted || n >= Math.min(2, Math.max(0, options.retries || 0)))
+      if (
+        drawing ||
+        signal.aborted ||
+        n >= Math.min(2, Math.max(0, options.retries || 0))
+      )
         throw Error(entry.status);
       entry.status = "重试中";
     }
@@ -102,6 +127,7 @@ export async function listProviders(signal: AbortSignal) {
     )
   )
     throw Error("模型清单无效");
+  if (!data.providers.length && data.message) throw Error(data.message);
   return data.providers as {
     name: string;
     kind: "image" | "text";

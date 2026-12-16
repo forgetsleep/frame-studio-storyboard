@@ -61,6 +61,11 @@ export async function checkStarter({
   }, bytes.toString("base64"));
   assert.deepEqual(dimensions, [1280, 720]);
   const sample = await box.locator("canvas").evaluate((c) => c.toDataURL());
+  await button("先试画首镜").click();
+  await box
+    .getByRole("status")
+    .filter({ hasText: /未启用云端绘图|仅系统管理员/ })
+    .waitFor();
   await p.route("**/api/ai/providers", (r) =>
     r.fulfill({
       json: { providers: [{ name: "test", kind: "image", references: true }] },
@@ -69,14 +74,26 @@ export async function checkStarter({
   let renders = 0;
   await p.route("**/api/ai/images/generate", (r) => {
     const body = r.request().postDataJSON();
+    assert(body.confirmed);
+    assert(r.request().headers()["x-csrf-token"]);
     assert.equal(body.payload.references.length, renders === 0 ? 0 : 1);
     renders++;
+    if (renders === 3)
+      return r.fulfill({ status: 429, json: { message: "模拟限流" } });
     return r.fulfill({ json: { images: [sample] } });
   });
   p.once("dialog", (d) => d.accept());
+  await button("先试画首镜").click();
+  await box.getByText(/首镜已生成/).waitFor();
+  assert.equal(renders, 1);
+  p.once("dialog", (d) => d.accept());
+  await button("AI 补齐画面").click();
+  await box.getByText(/已有画面已保留/).waitFor();
+  assert.equal(renders, 3);
+  p.once("dialog", (d) => d.accept());
   await button("AI 补齐画面").click();
   await box.getByText("已生成整组画面").waitFor();
-  assert.equal(renders, 6);
+  assert.equal(renders, 7);
   await p.unroute("**/api/ai/providers");
   await p.unroute("**/api/ai/images/generate");
   await p.reload();

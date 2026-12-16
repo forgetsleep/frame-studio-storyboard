@@ -36,7 +36,7 @@ class PersistenceIntegrationTest {
         "--spring.datasource.url=jdbc:h2:file:" + root.resolve("database") + ";MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE",
         "--spring.jpa.hibernate.ddl-auto=" + ddl,
         "--app.upload-dir=" + root.resolve("uploads"),
-        "--spring.main.banner-mode=off", "--logging.level.root=WARN");
+        "--app.ai.images=false", "--spring.main.banner-mode=off", "--logging.level.root=WARN");
     mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     session = null;
     return context;

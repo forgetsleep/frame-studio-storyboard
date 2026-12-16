@@ -38,6 +38,7 @@ async function start() {
       "../backend/target/video-workflow-0.6.0.jar",
       "--server.port=" + backendPort,
       "--spring.profiles.active=default",
+      "--app.ai.images=false",
       "--server.servlet.session.cookie.name=SPACE4D1",
       "--app.cors-origins=" + base,
       "--server.address=127.0.0.1",

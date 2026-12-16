@@ -10,11 +10,14 @@ import java.util.concurrent.Flow;
 final class LimitedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
   private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
   private Flow.Subscription subscription;
-  private int received;
+  private final int limit;
+  LimitedBodySubscriber() { this(262144); }
+  LimitedBodySubscriber(int limit) { this.limit = limit; }
+  private long received;
   public CompletionStage<byte[]> getBody(){return delegate.getBody();}
   public void onSubscribe(Flow.Subscription subscription){this.subscription = subscription;delegate.onSubscribe(subscription);}
   public void onNext(List<ByteBuffer> buffers){
-    for (var buffer:buffers){received+=buffer.remaining();if (received>262144){subscription.cancel();delegate.onError(new IllegalStateException("response too large"));return;}}
+    for (var buffer:buffers){received+=buffer.remaining();if (received>limit){subscription.cancel();delegate.onError(new IllegalStateException("response too large"));return;}}
     delegate.onNext(buffers);
   }
   public void onError(Throwable error){delegate.onError(error);}
