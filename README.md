@@ -1,4 +1,6 @@
-# 绘镜 Storyboard · 4E
+# 绘镜 Storyboard · 4F
+
+[动态分镜与调时](docs/4F.md) · 运行 `bash ./验收4F.command` 进入独立验收。
 
 [单镜头编辑与机位规划](docs/4E.md) · 运行 `bash ./验收4E.command` 打开临时验收项目。
 

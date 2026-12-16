@@ -252,6 +252,20 @@ try {
     const { checkFrames } = await import("./frames.mjs");
     await checkFrames({ owner, manual, shot, team, call, doc, base });
   }
+  if (process.argv.includes("--animatic")) {
+    const { checkAnimatic } = await import("./animatic.mjs");
+    await checkAnimatic({
+      owner,
+      manual,
+      shot,
+      team,
+      call,
+      doc,
+      base,
+      feed,
+      editor,
+    });
+  }
   assert.deepEqual(errors, []);
   console.log("四个独立登录窗口已准备好。截图目录", output);
   if (manual) {

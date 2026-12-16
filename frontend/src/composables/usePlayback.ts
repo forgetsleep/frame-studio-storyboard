@@ -1,3 +1,4 @@
+import { adjustDuration } from "./timing";
 import { type Ref, ref, watch, onUnmounted, computed } from "vue";
 import { type Doc } from "../service";
 import { useStudio } from "../store";
@@ -13,28 +14,43 @@ export function usePlayback(
     shot = computed(() => a.shots[index.value]),
     store = useStudio();
   const magnify = ref(a.timeline?.magnify ?? 1);
+  const roll = ref(false);
+  const preview = ref("");
   function boundary(e: PointerEvent, i: number) {
-    if (locked.value) return;
+    if (locked.value || e.button !== 0 || (roll.value && !shots.value[i + 1]))
+      return;
     pause();
     jump(i);
     const origin = e.clientX,
       sec = shots.value[i].sec;
     const el = e.currentTarget as HTMLElement;
-    const durationPerPixel =
-      total.value / el.parentElement!.parentElement!.clientWidth;
+    const unit = total.value / el.parentElement!.parentElement!.clientWidth;
+    const right = roll.value ? shots.value[i + 1]?.sec : undefined;
     el.setPointerCapture(e.pointerId);
+    function clear() {
+      preview.value = "";
+      el.onpointermove =
+        el.onpointerup =
+        el.onlostpointercapture =
+        el.onpointercancel =
+          null;
+    }
     el.onpointermove = (ev) => {
-      el.title =
-        Math.max(0.1, sec + (ev.clientX - origin) * durationPerPixel).toFixed(
-          2,
-        ) + "秒";
-      el.style.transform = "translateX(" + (ev.clientX - origin) + "px)";
+      const v = adjustDuration(sec, right, (ev.clientX - origin) * unit);
+      preview.value =
+        "镜头 " +
+        (i + 1) +
+        " · " +
+        v.left +
+        " 秒" +
+        (v.right == null
+          ? ""
+          : "  /  镜头 " + (i + 2) + " · " + v.right + " 秒");
     };
+    el.onpointercancel = el.onlostpointercapture = clear;
     el.onpointerup = (ev) => {
-      el.style.transform = "";
-      el.onpointermove = null;
-      el.onpointerup = null;
-      retime((ev.clientX - origin) * durationPerPixel);
+      clear();
+      if (index.value === i) retime((ev.clientX - origin) * unit);
     };
   }
   const current = ref(0),
@@ -77,36 +93,44 @@ export function usePlayback(
     const i = a.shots.findIndex((s) => (end += s.sec) > current.value);
     a.selected = a.shots[i < 0 ? a.shots.length - 1 : i].id;
   }
-  const futureTimings = ref<{ id: string; sec: number }[]>([]);
-  const timings = ref<{ id: string; sec: number }[]>([]);
+  type Edit = { id: string; sec: number }[];
+  const futureTimings = ref<Edit[]>([]),
+    timings = ref<Edit[]>([]);
+  const snapshot = (i: number) => ({
+    id: shots.value[i].id,
+    sec: shots.value[i].sec,
+  });
   function retime(delta: number) {
-    if (locked.value) return;
+    if (locked.value || !Number.isFinite(delta)) return;
     pause();
-    const s = shot.value,
-      offset = current.value - start(index.value);
+    const i = index.value,
+      s = shot.value,
+      next = roll.value ? shots.value[i + 1] : undefined;
+    if (roll.value && !next) return;
+    const result = adjustDuration(s.sec, next?.sec, delta);
+    if (s.sec === result.left) return;
+    const offset = current.value - start(i);
     futureTimings.value = [];
-    timings.value.push({ id: s.id, sec: s.sec });
-    s.sec = Math.max(
-      0.1,
-      Math.min(3600, Math.round((s.sec + delta) * 100) / 100),
-    );
-    seek(start(index.value) + Math.min(s.sec - 0.01, Math.max(0, offset)));
-    store.touch(a, "调整镜头时长");
+    timings.value.push(next ? [snapshot(i), snapshot(i + 1)] : [snapshot(i)]);
+    if (timings.value.length > 100) timings.value.shift();
+    s.sec = result.left;
+    if (next && result.right != null) next.sec = result.right;
+    seek(start(i) + Math.min(s.sec - 0.01, Math.max(0, offset)));
+    store.touch(a, next ? "调整相邻镜头切点" : "调整镜头时长");
   }
   function undoTiming(forward = false) {
     if (locked.value) return;
     pause();
     const prev = (forward ? futureTimings : timings).value.pop();
     if (!prev) return;
-    const i = shots.value.findIndex((s) => s.id === prev.id);
-    if (i < 0) return;
-    (forward ? timings : futureTimings).value.push({
-      id: prev.id,
-      sec: shots.value[i].sec,
-    });
-    shots.value[i].sec = prev.sec;
-    jump(i);
-    store.touch(a, "撤销时长调整");
+    const indices = prev.map((v) =>
+      shots.value.findIndex((s) => s.id === v.id),
+    );
+    if (indices.some((i) => i < 0)) return;
+    (forward ? timings : futureTimings).value.push(indices.map(snapshot));
+    indices.forEach((i, k) => (shots.value[i].sec = prev[k].sec));
+    jump(indices[0]);
+    store.touch(a, forward ? "重做时长调整" : "撤销时长调整");
   }
   function pause() {
     playing.value = false;
@@ -143,6 +167,9 @@ export function usePlayback(
   onUnmounted(pause);
   return {
     magnify,
+    roll,
+    preview,
+    futureTimings,
     boundary,
     current,
     playing,

@@ -267,6 +267,7 @@ async function downloadRevision() {
   }
 }
 function jump(i: number) {
+  if (mode.value === "动态分镜") pause();
   if (!a.shots[i] || (editor.value && !editor.value.check())) return;
   if (a.shots[i]) {
     a.selected = a.shots[i].id;
@@ -279,6 +280,28 @@ function close() {
 }
 import Version from "./Version.vue";
 import Comments from "./Comments.vue";
+import type { Note } from "./review/useDiscussion";
+const previewComments = ref<InstanceType<typeof Comments>>();
+const previewPanel = ref(true);
+const previewFields = {
+  title: "镜头标题",
+  voice: "旁白",
+  dialogue: "台词",
+  desc: "动作",
+  size: "景别",
+  cast: "角色",
+  sound: "音效",
+  sub: "屏幕文字",
+};
+async function showCue(note: Note) {
+  previewPanel.value = true;
+  await nextTick();
+  await previewComments.value?.reveal(note.id);
+}
+function togglePanel() {
+  if (mode.value === "动态分镜") previewPanel.value = !previewPanel.value;
+  else inspector.value = !inspector.value;
+}
 const tabs = ["助手", "评论", "分镜脚本", "图像", "字段设置", "活动"];
 const draft = ref<Shot[]>([]),
   editing = ref("");
@@ -626,7 +649,11 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       <Fields v-if="panel === 4" :doc="a" :icons="icons" />
     </aside>
 
-    <div v-if="mode" class="focus" :class="{ frameStudio: mode === '编辑器' }">
+    <div
+      v-if="mode"
+      class="focus"
+      :class="{ frameStudio: mode === '编辑器', animatic: mode === '动态分镜' }"
+    >
       <main>
         <div class="row focusbar">
           <button title="退出聚焦" @click="close"><X /></button>
@@ -640,12 +667,15 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             </button>
           </div>
           <button
-            v-if="mode === '编辑器'"
-            :title="inspector ? '收起面板' : '展开面板'"
-            @click="inspector = !inspector"
+            :title="
+              (mode === '动态分镜' ? previewPanel : inspector)
+                ? '收起面板'
+                : '展开面板'
+            "
+            @click="togglePanel"
           >
-            <PanelRight /></button
-          ><span v-else />
+            <PanelRight />
+          </button>
         </div>
         <CanvasEditor
           v-if="mode === '编辑器'"
@@ -688,6 +718,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           >
         </div>
         <Timeline
+          @cue="showCue"
           v-if="mode === '动态分镜'"
           :doc="a"
           :playback="playback"
@@ -699,7 +730,10 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           v-model:drag="drag"
         />
       </main>
-      <aside class="panel" v-show="inspector || mode !== '编辑器'">
+      <aside
+        class="panel"
+        v-show="mode === '动态分镜' ? previewPanel : inspector"
+      >
         <div class="frameHead">
           <div class="row">
             <select
@@ -770,9 +804,6 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <strong>素材库</strong>
           <Library picker @pick="editor?.add($event)" />
         </section>
-        <p v-if="mode !== '编辑器' && (shot.title || shot.desc)">
-          {{ shot.title }}　{{ shot.desc }}
-        </p>
         <Generate
           v-model:tab="toolTab"
           v-if="!elements && mode === '编辑器'"
@@ -782,13 +813,28 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           :ratio="editor?.ratio"
           @use="editor?.add($event)"
         />
-        <template v-if="mode === '动态分镜'"
-          ><p>{{ shot.voice }}　{{ shot.sub }}</p>
+        <template v-if="mode === '动态分镜'">
+          <details class="previewText" open>
+            <summary>镜头文本 · {{ shot.sec }} 秒</summary>
+            <div class="textFields" @focusin="pause">
+              <label v-for="(name, k) in previewFields" :key="k"
+                ><span>{{ name }}</span>
+                <textarea
+                  :aria-label="name"
+                  :disabled="locked"
+                  rows="1"
+                  :placeholder="'添加' + name"
+                  v-model="shot[k]"
+                />
+              </label>
+            </div>
+          </details>
           <Comments
+            ref="previewComments"
             :doc="a"
             :shot="shot"
             :key="shot.id"
-            :offset="Math.max(0, current - start(index))"
+            :offset="Math.min(shot.sec, Math.max(0, current - start(index)))"
             @locate="locate"
             @pause="pause"
         /></template>
@@ -922,6 +968,82 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   .frameStudio .panel {
     width: 42%;
     height: 100%;
+  }
+}
+
+.animatic main {
+  min-height: 0;
+  overflow: auto;
+}
+.animatic .focusbar {
+  padding: 10px 16px;
+}
+.animatic .stage {
+  min-height: 140px;
+  margin: 0 14px 10px;
+}
+.animatic .panel {
+  padding: 0 18px 14px;
+  background: white;
+}
+.animatic .frameHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: white;
+  padding: 14px 0;
+  border-bottom: 1px solid #e6e6df;
+}
+.animatic .frameHead select {
+  margin: 0;
+  background: white;
+}
+.previewText {
+  border-bottom: 1px solid #e6e6df;
+  padding: 12px 0;
+}
+.previewText summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.textFields {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+.textFields label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.textFields span {
+  width: 54px;
+  flex: none;
+  color: #757671;
+  font-size: 12px;
+}
+.textFields textarea {
+  flex: 1;
+  padding: 7px 8px;
+  background: #f8f8f5;
+  border-radius: 5px;
+  resize: vertical;
+  field-sizing: content;
+  max-height: 130px;
+}
+@media (max-width: 800px) {
+  .animatic .focusbar {
+    padding: 5px 10px;
+  }
+  .animatic .panel {
+    height: 36%;
+    border-top: 1px solid #deded8;
+  }
+  .animatic .stage {
+    min-height: 125px;
+  }
+  .animatic .frameHead {
+    padding: 6px 0;
   }
 }
 </style>
