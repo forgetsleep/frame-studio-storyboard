@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-export async function checkStarter({ owner: p, shot, team, call, doc, base }) {
+export async function checkStarter({
+  owner: p,
+  shot,
+  team,
+  call,
+  doc,
+  base,
+  output,
+}) {
   p.setDefaultTimeout(8000);
   const path = "/frame/workspace?space=" + team;
   const state = await call(p, path);
@@ -11,6 +19,69 @@ export async function checkStarter({ owner: p, shot, team, call, doc, base }) {
   const launch = button("AI 分镜");
   const box = p.getByRole("dialog");
   await launch.click();
+  await p.route("http://127.0.0.1:11434/api/tags", (r) =>
+    r.fulfill({
+      json: { models: [] },
+      headers: { "Access-Control-Allow-Origin": "*" },
+    }),
+  );
+  await shot(p, "29-新手创作");
+  await box.getByLabel("想拍什么？").fill("记录独自旅行的一天");
+  await button("生成分镜样片").click();
+  await box.getByText(/把手机靠在背包/).waitFor();
+  assert.equal(await box.locator(".strip img").count(), 6);
+  await shot(p, "30-拍摄指导");
+  await button("查看第3镜").click();
+  await box.getByText(/对准手里的车票/).waitFor();
+  await p.setViewportSize({ width: 390, height: 750 });
+  assert(await box.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await button("播放样片").click();
+  await button("停止").click();
+  await button("修改脚本与镜头").click();
+  if (!process.argv.includes("--sample"))
+    for (const input of await box.locator(".spec input[type=number]").all())
+      await input.fill("0.4");
+  await button("查看样片").click();
+  const event = p.waitForEvent("download", { timeout: 45000 });
+  await button("下载样片").click();
+  const download = await event;
+  await download.saveAs(output + "/旅行样片.webm");
+  const bytes = await (
+    await import("node:fs/promises")
+  ).readFile(await download.path());
+  assert.equal(bytes.subarray(0, 4).toString("hex"), "1a45dfa3");
+  assert(bytes.length > 2000);
+  const dimensions = await p.evaluate(async (b64) => {
+    const player = document.createElement("video");
+    player.src = "data:video/webm;base64," + b64;
+    player.muted = true;
+    await player.play();
+    return [player.videoWidth, player.videoHeight];
+  }, bytes.toString("base64"));
+  assert.deepEqual(dimensions, [1280, 720]);
+  const sample = await box.locator("canvas").evaluate((c) => c.toDataURL());
+  await p.route("**/api/ai/providers", (r) =>
+    r.fulfill({
+      json: { providers: [{ name: "test", kind: "image", references: true }] },
+    }),
+  );
+  let renders = 0;
+  await p.route("**/api/ai/images/generate", (r) => {
+    const body = r.request().postDataJSON();
+    assert.equal(body.payload.references.length, renders === 0 ? 0 : 1);
+    renders++;
+    return r.fulfill({ json: { images: [sample] } });
+  });
+  p.once("dialog", (d) => d.accept());
+  await button("AI 补齐画面").click();
+  await box.getByText("已生成整组画面").waitFor();
+  assert.equal(renders, 6);
+  await p.unroute("**/api/ai/providers");
+  await p.unroute("**/api/ai/images/generate");
+  await p.reload();
+  await launch.click();
+  await button("自选风格与参数").click();
   await button("预览离线模板").click();
   await box.getByRole("alert").waitFor();
   await box.getByLabel("想拍什么？").fill("海边咖啡店");
@@ -54,6 +125,7 @@ export async function checkStarter({ owner: p, shot, team, call, doc, base }) {
   assert.equal(updated.docs.length, state.docs.length + 2);
   const board = updated.docs.find((d) => d.name === "第一杯咖啡");
   assert.equal(board.shots.length, 3);
+  assert(board.shots.every((s) => s.images[0]?.startsWith("asset:")));
   assert.deepEqual(
     board.shots.map((s) => s.sec),
     [6, 6, 5],
@@ -69,6 +141,7 @@ export async function checkStarter({ owner: p, shot, team, call, doc, base }) {
   await p.goto(home);
   await p.reload();
   await launch.click();
+  await button("自选风格与参数").click();
   await box.getByLabel("想拍什么？").fill("日落");
   await box.getByLabel("生成方式").selectOption("1");
   let valid = false;
@@ -104,10 +177,22 @@ export async function checkStarter({ owner: p, shot, team, call, doc, base }) {
   );
   await button("关闭创作").click();
   assert.equal((await call(p, path)).docs.length, state.docs.length + 2);
+  await p.reload();
+  await launch.click();
+  await p.route("http://127.0.0.1:11434/api/tags", (r) =>
+    r.fulfill({
+      json: { models: [{ name: "qwen3:4b" }] },
+      headers: { "Access-Control-Allow-Origin": "*" },
+    }),
+  );
+  await box.getByLabel("想拍什么？").fill("日落");
+  await button("生成分镜样片").click();
+  await box.getByText("日落了", { exact: true }).waitFor();
+  await p.unroute("http://127.0.0.1:11434/api/tags");
   await p.unroute("http://127.0.0.1:11434/api/generate");
   await p.reload();
   await launch.click();
   console.log(
-    "PASS 5A template, custom, script, storage, mobile, mocked Ollama validation",
+    "PASS 5B guided preview, video decode, mocked image references, automatic local AI, 5A template, custom, script, storage, mobile, mocked Ollama validation",
   );
 }

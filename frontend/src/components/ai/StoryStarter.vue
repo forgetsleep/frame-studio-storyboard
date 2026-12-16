@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onUnmounted, nextTick } from "vue";
+import GuidePreview from "./GuidePreview.vue";
+import { localModel, outline, sketch, recommend } from "../../services/guide";
 import { useRouter } from "vue-router";
 import {
   Sparkles,
@@ -30,6 +32,14 @@ const modal = ref<HTMLDialogElement>(),
   source = ref(""),
   text = ref(""),
   script = ref(false);
+const easy = ref(true),
+  advanced = ref(false),
+  working = ref(false),
+  pictures = ref<string[]>([]),
+  character = ref(""),
+  topic = ref(""),
+  cast = ref("");
+const savedImages = new Map<string, string>();
 const category = ref("全部"),
   selected = ref(styles[0].name),
   drafts = ref<Record<string, string>>({});
@@ -45,7 +55,7 @@ const instruction = computed({
 const platform = ref("抖音"),
   duration = ref(30),
   count = ref(6),
-  engine = ref(options.provider === 1 ? 1 : 0),
+  engine = ref(options.provider === 1 ? 1 : 2),
   model = ref(options.model);
 const rows = ref<Shot[]>([]),
   title = ref(""),
@@ -69,7 +79,7 @@ function show() {
   modal.value?.showModal();
 }
 function close() {
-  if (saving.value) return;
+  if (saving.value || working.value) return;
   controller?.abort();
   modal.value?.close();
 }
@@ -80,7 +90,13 @@ function choose(name: string) {
 async function generate() {
   if (busy.value) return;
   error.value = "";
-  if (engine.value && !model.value.trim()) {
+  if (easy.value) {
+    const picked = recommend(origin.value);
+    selected.value = picked.name;
+    count.value = 6;
+    duration.value = 30;
+  }
+  if (engine.value === 1 && !model.value.trim()) {
     error.value = "请填写模型名称";
     return;
   }
@@ -113,7 +129,13 @@ async function generate() {
     source: origin.value.trim(),
     script: script.value,
     style: selected.value,
-    instruction: instruction.value.trim(),
+    instruction: [
+      easy.value ? style.value?.prompt : instruction.value.trim(),
+      character.value.trim(),
+      "按一个人用手机就能完成的方式设计。desc 必须写清手机位置、拍摄对象、具体动作，不需要摄影术语。各镜头主体和服装保持一致。",
+    ]
+      .filter(Boolean)
+      .join("。"),
     look: style.value?.look ?? "",
     platform: platform.value,
     count: count.value,
@@ -122,21 +144,39 @@ async function generate() {
   busy.value = true;
   controller = new AbortController();
   try {
-    const result = engine.value
+    const using =
+      engine.value === 2
+        ? await localModel(controller.signal, model.value)
+        : engine.value === 1
+          ? model.value.trim()
+          : "";
+    if (controller.signal.aborted) return;
+    const result = using
       ? await request(
           "storyboards/generate",
           payload(brief),
-          model.value.trim(),
+          using,
           controller.signal,
           (v) => parseStory(brief, v),
           true,
         )
-      : localStory(brief);
+      : easy.value
+        ? outline(brief)
+        : localStory(brief);
+    topic.value = brief.source.slice(0, 120);
+    cast.value =
+      character.value.trim() ||
+      (brief.style === "旅行纪实"
+        ? "同一位主角，深蓝背包、暖色外套，造型一致"
+        : "始终保留同一主体的外观、色彩与材质");
+    advanced.value = !easy.value;
+    savedImages.clear();
+    pictures.value = result.map((r, i) => sketch(i, r, brief.style));
     if (controller.signal.aborted) return;
     generated.value = {
       style: brief.style,
       duration: brief.duration,
-      ai: !!engine.value,
+      ai: !!using,
     };
     rows.value = result;
     title.value = brief.source.split("\n")[0].slice(0, 36);
@@ -148,7 +188,7 @@ async function generate() {
   }
 }
 async function save() {
-  if (saving.value) return;
+  if (saving.value || working.value) return;
   error.value = "";
   saving.value = true;
   try {
@@ -167,6 +207,27 @@ async function save() {
       )
         throw Error("请填写名称、镜头标题、画面动作和有效时长");
       const shots = JSON.parse(JSON.stringify(rows.value)) as Shot[];
+      for (const [i, r] of shots.entries()) {
+        const url = pictures.value[i];
+        if (!url) continue;
+        let asset = savedImages.get(url);
+        if (!asset) {
+          const blob = await (await fetch(url)).blob();
+          const suffix =
+            blob.type === "image/jpeg" ? "jpg" : blob.type.split("/")[1];
+          const kind = r.imageHistory.length ? "AI画面" : "构图示意";
+          asset = await store.upload(
+            new File([blob], kind + "-" + (i + 1) + "." + suffix, {
+              type: blob.type,
+            }),
+          );
+          if (!asset) throw Error("画面保存失败，请重试");
+          savedImages.set(url, asset);
+        }
+        r.images = [asset];
+        r.rev = 0;
+        if (r.imageHistory.length) r.imageHistory[0].assetId = asset;
+      }
       const board = documentOf(title.value.trim(), project.id, "分镜", shots);
       board.hidden = ["dialogue"];
       const scriptDoc = documentOf(board.name + " · 脚本", project.id, "脚本");
@@ -205,12 +266,35 @@ async function save() {
       <header>
         <Sparkles /><b>AI 分镜</b
         ><span>{{ preview ? "02　检查脚本与镜头" : "01　创作要求" }}</span
-        ><button aria-label="关闭创作" @click="close" :disabled="saving">
+        ><button
+          aria-label="关闭创作"
+          @click="close"
+          :disabled="saving || working"
+        >
           <X />
         </button>
       </header>
       <div class="scroll" :key="Number(preview)">
-        <fieldset v-if="!preview" :disabled="busy" class="brief">
+        <fieldset
+          v-if="!preview"
+          :disabled="busy"
+          class="brief"
+          :class="{ simple: easy }"
+        >
+          <div class="line method">
+            <b>{{ easy ? "用一句话开始" : "自定义创作要求" }}</b>
+            <button
+              class="soft"
+              @click="
+                if (easy && engine === 2) engine = 0;
+                else if (!easy && engine === 0) engine = 2;
+                easy = !easy;
+                error = '';
+              "
+            >
+              {{ easy ? "自选风格与参数" : "返回新手创作" }}
+            </button>
+          </div>
           <section>
             <div class="seg">
               <button :aria-pressed="!script" @click="script = false">
@@ -235,7 +319,21 @@ async function save() {
                 placeholder="例如，跟着第一班列车去海边，记录独自旅行的一天"
               ></textarea>
             </label>
-            <div class="params">
+            <template v-if="easy">
+              <button
+                v-if="!script && !source"
+                class="example"
+                @click="source = '记录独自旅行的一天'"
+              >
+                试试「记录独自旅行的一天」
+              </button>
+              <p class="summary">
+                {{
+                  origin.trim() ? recommend(origin).name : "自动匹配风格"
+                }}　·　6 个镜头　·　30 秒　·　自动配字幕
+              </p>
+            </template>
+            <div v-else class="params">
               <label
                 >目标平台<select v-model="platform">
                   <option
@@ -267,20 +365,41 @@ async function save() {
                   v-model.number="count"
               /></label>
             </div>
-            <label
-              >生成方式<select v-model="engine">
-                <option :value="0">离线模板</option>
-                <option :value="1">{{ providers[1] }} · 本地模型</option>
-              </select></label
+            <details :open="!easy">
+              <summary>模型和主角设置</summary>
+              <label
+                >主角特征（选填）<input
+                  v-model="character"
+                  placeholder="例如，短发女生，橙色外套、深蓝背包"
+                  maxlength="300"
+              /></label>
+              <label
+                >生成方式<select v-model="engine">
+                  <option :value="2">自动 · 优先本机 AI</option>
+                  <option :value="0">离线模板</option>
+                  <option :value="1">{{ providers[1] }} · 本地模型</option>
+                </select></label
+              >
+              <label v-if="engine === 1"
+                >模型名称<input v-model="model"
+              /></label>
+              <small>{{
+                engine
+                  ? "主题、脚本和提示词将发送给本机 Ollama，请先启动已安装的模型。"
+                  : "离线模式按模板编排，补充要求写入画面提示词，不调用 AI。平台偏好仅用于模型生成。"
+              }}</small>
+            </details>
+            <small v-if="engine === 2"
+              >点击生成后优先使用本机 Ollama
+              生成脚本，未检测到支持的模型时使用离线示例。</small
             >
-            <label v-if="engine">模型名称<input v-model="model" /></label>
-            <small>{{
+            <small v-else-if="easy">{{
               engine
-                ? "主题、脚本和提示词将发送给本机 Ollama，请先启动已安装的模型。"
-                : "离线模式按模板编排，补充要求写入画面提示词，不调用 AI。平台偏好仅用于模型生成。"
+                ? "本机 Ollama 将根据内容编写脚本。"
+                : "当前使用离线示例，构图仅示意拍摄距离。可在模型设置中启用本机 AI。"
             }}</small>
           </section>
-          <section>
+          <section v-if="!easy">
             <div class="line">
               <b>提示词风格</b
               ><button
@@ -337,32 +456,55 @@ async function save() {
               total !== generated?.duration ? "当前合计与目标时长不同。" : ""
             }}
           </p>
-          <section class="shot" v-for="(r, i) in rows" :key="r.id">
-            <b>{{ String(i + 1).padStart(2, "0") }}</b>
-            <div>
-              <div class="spec">
-                <label>标题<input v-model="r.title" /></label
-                ><label>景别<input v-model="r.size" /></label
-                ><label>运镜<input v-model="r.camera" /></label
-                ><label
-                  >秒<input
-                    type="number"
-                    min=".1"
-                    max="3600"
-                    step=".1"
-                    v-model.number="r.sec"
-                /></label>
-              </div>
-              <div class="copy">
-                <label>脚本 / 旁白<textarea rows="2" v-model="r.voice" /></label
-                ><label>画面动作<textarea rows="2" v-model="r.desc" /></label>
-              </div>
-              <details>
-                <summary>画面提示词</summary>
-                <textarea aria-label="画面提示词" v-model="r.prompt" rows="2" />
-              </details>
-            </div>
-          </section>
+          <GuidePreview
+            v-if="!advanced"
+            :rows="rows"
+            :pictures="pictures"
+            :topic="topic"
+            :style="generated?.style || ''"
+            :character="cast"
+            @busy="working = $event"
+            @picture="(i, url) => (pictures[i] = url)"
+          />
+          <button
+            class="soft"
+            :disabled="working"
+            @click="advanced = !advanced"
+          >
+            {{ advanced ? "查看样片" : "修改脚本与镜头" }}
+          </button>
+          <template v-if="advanced"
+            ><section class="shot" v-for="(r, i) in rows" :key="r.id">
+              <b>{{ String(i + 1).padStart(2, "0") }}</b>
+              <div>
+                <div class="spec">
+                  <label>标题<input v-model="r.title" /></label
+                  ><label>景别<input v-model="r.size" /></label
+                  ><label>运镜<input v-model="r.camera" /></label
+                  ><label
+                    >秒<input
+                      type="number"
+                      min=".1"
+                      max="3600"
+                      step=".1"
+                      v-model.number="r.sec"
+                  /></label>
+                </div>
+                <div class="copy">
+                  <label
+                    >脚本 / 旁白<textarea rows="2" v-model="r.voice" /></label
+                  ><label>画面动作<textarea rows="2" v-model="r.desc" /></label>
+                </div>
+                <details>
+                  <summary>画面提示词</summary>
+                  <textarea
+                    aria-label="画面提示词"
+                    v-model="r.prompt"
+                    rows="2"
+                  />
+                </details>
+              </div></section
+          ></template>
         </fieldset>
       </div>
       <footer>
@@ -371,20 +513,27 @@ async function save() {
         <template v-else-if="preview"
           ><button
             v-if="!pendingId"
+            :disabled="working || saving"
             @click="
               preview = false;
               error = '';
             "
           >
             <ArrowLeft />返回调整</button
-          ><button class="black" :disabled="saving" @click="save">
+          ><button class="black" :disabled="saving || working" @click="save">
             {{ saving ? "正在保存…" : pendingId ? "重试保存" : "创建脚本与分镜"
             }}<Check /></button
         ></template>
         <template v-else
           ><button v-if="rows.length" @click="preview = true">上次预览</button
           ><button class="black" @click="generate">
-            {{ engine ? "AI 生成分镜" : "预览离线模板" }}<ArrowRight /></button
+            {{
+              engine === 1
+                ? "AI 生成分镜"
+                : easy || engine === 2
+                  ? "生成分镜样片"
+                  : "预览离线模板"
+            }}<ArrowRight /></button
         ></template>
       </footer></dialog
   ></Teleport>
@@ -596,5 +745,43 @@ fieldset {
 }
 .cards button small {
   line-height: 1.55;
+}
+.method {
+  grid-column: 1/-1;
+}
+.brief.simple {
+  display: block;
+  max-width: 650px;
+  width: 100%;
+  margin: auto;
+  padding: 24px 30px;
+}
+.simple .method {
+  margin-bottom: 18px;
+}
+.method b {
+  font-size: 18px;
+}
+.summary {
+  background: #f5f5ef;
+  color: #32372e;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.example {
+  color: #315e81;
+  padding-left: 0;
+}
+.simple textarea {
+  font-size: 16px;
+}
+@media (max-width: 550px) {
+  .brief.simple {
+    padding: 14px;
+  }
+  .method b {
+    font-size: 15px;
+  }
 }
 </style>

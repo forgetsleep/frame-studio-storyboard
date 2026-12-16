@@ -1,5 +1,6 @@
-# 绘镜 Storyboard · 5A
+# 绘镜 Storyboard · 5B
 
+[新手创作与样片导出](docs/5B.md) · 一个主题生成六镜拍摄指南，支持下载字幕样片。
 [从主题或脚本创建分镜](docs/5A.md) · 运行 `bash ./验收5A.command` 打开隔离验收环境。
 [外部客户逐镜讨论与验收](docs/4F-2.md)
 [分享设置与客户预览](docs/4F-1R.md)
