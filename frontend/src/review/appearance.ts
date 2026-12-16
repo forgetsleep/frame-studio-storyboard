@@ -19,6 +19,12 @@ export const countModes = {
   sound: "音效",
   sub: "屏幕文字",
 };
-export type Appearance = Record<keyof typeof displayOptions, boolean> & {
-  count: keyof typeof countModes;
+export const discussionOptions = {
+  hideResolved: "隐藏已解决的讨论",
+  whole: "允许整份分镜评论",
+  older: "允许在历史版本评论",
 };
+export type Appearance = Record<keyof typeof discussionOptions, boolean> &
+  Record<keyof typeof displayOptions, boolean> & {
+    count: keyof typeof countModes;
+  };

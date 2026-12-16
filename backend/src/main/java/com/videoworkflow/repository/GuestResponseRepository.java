@@ -5,5 +5,5 @@ import java.util.*;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface GuestResponseRepository extends JpaRepository<GuestResponse,String> {
-  List<GuestResponse> findTop50ByLinkIdOrderByCreatedAtDesc(String linkId);
+  List<GuestResponse> findByLinkIdOrderByCreatedAtDesc(String linkId);
 }

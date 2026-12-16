@@ -4,7 +4,11 @@ import type { Doc } from "../service";
 import { demo } from "../api/client";
 import { user } from "../api/auth";
 import { useStudio } from "../store";
-const props = defineProps<{ doc: Doc; external: boolean }>();
+const props = defineProps<{
+  doc: Doc;
+  external: boolean;
+  activityOnly?: boolean;
+}>();
 function leader() {
   return (
     !props.external &&
@@ -41,13 +45,14 @@ async function copy() {
 }
 </script>
 <template>
-  <div class="access">
+  <div :class="{ access: !activityOnly }">
     <ShareLinks
       v-if="!demo && !external && (feed?.owner || leader())"
       :key="doc.id"
+      :activity-only="activityOnly"
       :doc="doc"
     />
-    <details>
+    <details v-if="!activityOnly">
       <summary>账号授权</summary>
       <p>我的岗位 · {{ feed?.job }}</p>
       <template v-if="feed?.owner">

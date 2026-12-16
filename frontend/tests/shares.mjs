@@ -71,6 +71,7 @@ export async function checkShares({
     await dark.evaluate((el) => getComputedStyle(el).backgroundColor),
     "rgb(24, 24, 24)",
   );
+  await toggle("允许在历史版本评论");
   await toggle("以网格展示");
   await toggle("允许动态分镜播放");
   await panel.getByLabel("字数统计").selectOption("title");
@@ -109,6 +110,15 @@ export async function checkShares({
   await guest.getByLabel("反馈内容").fill("保留海浪声");
   await guest.getByText("发送评论").click();
   await guest.getByText("反馈已提交给项目负责人").waitFor();
+  await guest.getByText("全部镜头").click();
+  await guest.locator("article").nth(1).locator(".bubble").waitFor();
+  await guest.locator(".locate").click();
+  await guest.getByText("2 / 3").waitFor();
+  await guest.getByText("回复", { exact: true }).click();
+  await guest.getByLabel("反馈内容").fill("也请保留风声");
+  await guest.getByText("发送评论").click();
+  await guest.locator(".child").getByText("也请保留风声").waitFor();
+  await shot(guest, "26-镜头讨论");
   const file = guest.waitForEvent("download");
   await guest.getByText("下载镜头表").click();
   assert.match((await file).suggestedFilename(), /v1/);
@@ -120,7 +130,60 @@ export async function checkShares({
   await panel.getByTitle("刷新链接与反馈").click();
   await panel.locator(".responses summary").click();
   await panel.getByText(/开场通过/).waitFor();
-  await panel.getByText(/保留海浪声/).waitFor();
+  const topic = panel.locator(".event").filter({ hasText: "定位镜头" });
+  await topic.getByText("保留海浪声").waitFor();
+  await topic.getByText("回复", { exact: true }).click();
+  await topic.locator("input").fill("已记录声音建议");
+  await topic.getByText("发送回复").click();
+  await panel.getByText("已记录声音建议", { exact: true }).waitFor();
+  await guest.goto("about:blank");
+  await guest.goto(await topic.locator("a").getAttribute("href"));
+  await guest.getByText("2 / 3").waitFor();
+  await guest.getByText("已记录声音建议").waitFor();
+  await topic.getByText("解决", { exact: true }).click();
+  await panel.getByRole("button", { name: "重新打开", exact: true }).waitFor();
+  const postDiscussion = async (data, status) => {
+    const response = await guest.request.post(base + "/api/guest/board", {
+      headers: { "X-CSRF-TOKEN": (await call(guest, "/auth/csrf")).token },
+      data: {
+        ticket: href.split("/").pop(),
+        action: "discussion",
+        version: 1,
+        guestName: "测试访客",
+        message: "整版节奏合适",
+        ...data,
+      },
+    });
+    assert.equal(response.status(), status);
+  };
+  await toggle("隐藏已解决的讨论");
+  await guest.reload();
+  await guest.getByText("发送评论").waitFor();
+  assert.equal(await guest.locator(".thread").count(), 0);
+  await panel.getByRole("button", { name: "重新打开", exact: true }).click();
+  await topic.getByText("解决", { exact: true }).waitFor();
+  await toggle("允许在历史版本评论");
+  await guest.reload();
+  await guest.getByText("历史版本已关闭评论").waitFor();
+  await postDiscussion({}, 403);
+  await guest.getByText("已记录声音建议").waitFor();
+  assert.equal(await guest.getByText("发送评论").count(), 0);
+  await toggle("允许在历史版本评论");
+  await toggle("允许整份分镜评论");
+  await postDiscussion({}, 403);
+  await postDiscussion({ shotKey: "unknown" }, 409);
+  await toggle("允许整份分镜评论");
+  await postDiscussion({}, 200);
+  await guest.reload();
+  await guest.getByText("全部镜头").click();
+  await guest.getByText("整版节奏合适").waitFor();
+  await guest.setViewportSize({ width: 390, height: 700 });
+  assert(
+    await guest
+      .locator(".guest")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  );
+  await guest.setViewportSize({ width: 1100, height: 800 });
   const links = root + "/links?space=" + team;
   const unauthorized = await editor.request.get(base + "/api" + links);
   assert.equal(unauthorized.status(), 403);
@@ -182,6 +245,19 @@ export async function checkShares({
     await guest.getByText("打开分镜").click();
     await guest.getByText("发送评论").waitFor();
   }
+  await p.getByRole("button", { name: "活动", exact: true }).click();
+  await p
+    .locator(".client-events")
+    .getByText("已记录声音建议", { exact: true })
+    .waitFor();
+  await p
+    .locator(".client-events")
+    .getByText("整版节奏合适", { exact: true })
+    .waitFor();
+  await p.getByRole("button", { name: "分享设置", exact: true }).click();
+  await panel
+    .getByLabel("选择客户链接")
+    .selectOption(records.find((r) => r.label === "客户 A").id);
   if (manual) {
     await panel.getByTitle("刷新链接与反馈").click();
     await panel.getByLabel("选择客户链接").waitFor();

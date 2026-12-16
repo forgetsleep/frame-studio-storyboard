@@ -1,13 +1,24 @@
 <script setup lang="ts">
-import { displayOptions, countModes, type Appearance } from "./appearance";
+import {
+  discussionOptions,
+  displayOptions,
+  countModes,
+  type Appearance,
+} from "./appearance";
 import { Eye, Mail, ChevronDown } from "lucide-vue-next";
 import { computed, ref, onMounted } from "vue";
 import { Link2, Copy, LockKeyhole, RefreshCw } from "lucide-vue-next";
 import { api } from "../api/client";
 import { versions, type Snapshot } from "../history";
 import type { Doc } from "../service";
-const { doc } = defineProps<{ doc: Doc }>();
+const { doc, activityOnly } = defineProps<{
+  doc: Doc;
+  activityOnly?: boolean;
+}>();
 type ResponseRow = {
+  shotKey?: string;
+  parentKey?: string;
+  resolved: boolean;
   id: string;
   guestName: string;
   message: string;
@@ -44,7 +55,29 @@ const permissions = {
   approval: "允许审批",
   downloads: "允许下载镜头表",
 };
+const replying = ref(""),
+  answer = ref("");
+const events: Record<string, string> = {
+  approve: "通过",
+  changes: "要求修改",
+  comment: "私密反馈",
+  discussion: "访客评论",
+  resolve: "已解决",
+  reopen: "重新打开",
+  reply: "团队回复",
+};
+function moderate(link: Link, r: ResponseRow, action: string) {
+  return run(async () => {
+    await api(path + "/" + link.id + "/threads/" + r.id, "POST", {
+      action,
+      message: answer.value,
+    });
+    replying.value = answer.value = "";
+    await reload();
+  });
+}
 function select(id: string) {
+  replying.value = answer.value = "";
   activeId.value = id;
   newPassword.value = email.value = message.value = "";
   editingPassword.value = false;
@@ -109,9 +142,15 @@ async function run(job: () => Promise<void>) {
 async function reload() {
   links.value = await api<Link[]>(path);
 }
+const timeline = computed(() =>
+  links.value
+    .flatMap((link) => link.responses.map((row) => ({ row, link })))
+    .sort((a, b) => b.row.createdAt.localeCompare(a.row.createdAt)),
+);
 function load() {
   return run(async () => {
     await reload();
+    if (activityOnly) return;
     history.value = await versions(doc.id);
     if (!ready.value) {
       pinned.value = history.value[0]?.data.version ?? null;
@@ -163,7 +202,38 @@ async function copy(link: Link) {
 }
 </script>
 <template>
-  <section class="share-links">
+  <section v-if="activityOnly" class="client-events">
+    <h3>客户审阅活动</h3>
+    <p role="status" v-if="busy || message">
+      {{ busy ? "正在读取…" : message }}
+    </p>
+    <p v-else-if="!timeline.length">暂无客户反馈</p>
+    <div v-for="{ row, link } in timeline" class="event" :key="row.id">
+      <b>{{ row.guestName }}</b> · {{ events[row.decision] }} ·
+      {{ link.label }} · v{{ row.revisionNo }}
+      <small>{{ new Date(row.createdAt).toLocaleString("zh-CN") }}</small>
+      <p v-if="row.message">{{ row.message }}</p>
+      <a
+        v-if="
+          link.ticket &&
+          link.commenting &&
+          row.decision === 'discussion' &&
+          (link.pinned || doc.version === row.revisionNo) &&
+          !(
+            link.appearance.hideResolved &&
+            link.responses.some(
+              (r) => r.id === (row.parentKey || row.id) && r.resolved,
+            )
+          )
+        "
+        :href="url(link) + '?thread=' + (row.parentKey || row.id)"
+        target="_blank"
+        rel="noopener noreferrer"
+        >查看讨论 ↗</a
+      >
+    </div>
+  </section>
+  <section v-else class="share-links">
     <div class="row">
       <Link2 /><strong class="grow">免登录审阅</strong
       ><button title="刷新链接与反馈" :disabled="busy" @click="load">
@@ -338,6 +408,19 @@ async function copy(link: Link) {
           >
             {{ name }}<i />
           </button>
+          <button
+            v-for="(name, k) in discussionOptions"
+            :key="k"
+            class="share-switch nested"
+            role="switch"
+            :aria-checked="active.appearance[k]"
+            :disabled="
+              busy || !active.commenting || (k === 'older' && !active.pinned)
+            "
+            @click="update(active, k, !active.appearance[k])"
+          >
+            {{ name }}<i />
+          </button>
           <small v-if="!active.pinned">只有固定版本可审批</small>
           <button
             class="share-switch"
@@ -392,16 +475,70 @@ async function copy(link: Link) {
         <summary>
           客户反馈 · 最近 {{ active.responses.length }} 条<ChevronDown />
         </summary>
-        <p v-for="r in active.responses" :key="r.id">
+        <div class="event" v-for="r in active.responses" :key="r.id">
           <b>{{ r.guestName }}</b> · v{{ r.revisionNo }} ·
-          {{
-            r.decision === "approve"
-              ? "通过"
-              : r.decision === "changes"
-                ? "要求修改"
-                : "评论"
-          }}<br />{{ r.message }}
-        </p>
+          {{ events[r.decision] }}
+          <small>{{ new Date(r.createdAt).toLocaleString("zh-CN") }}</small>
+          <p v-if="r.message">{{ r.message }}</p>
+          <small v-if="r.parentKey"
+            >关联评论 ·
+            {{
+              active.responses.find((item) => item.id === r.parentKey)?.message
+            }}</small
+          >
+          <div
+            v-if="r.decision === 'discussion' && !r.parentKey && active.ticket"
+            class="row"
+          >
+            <a
+              v-if="
+                active.commenting &&
+                !(r.resolved && active.appearance.hideResolved) &&
+                (active.pinned || doc.version === r.revisionNo)
+              "
+              :href="url(active) + '?thread=' + r.id"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{ r.shotKey ? "定位镜头" : "查看讨论" }} ↗</a
+            >
+            <button
+              v-if="!r.resolved && active.commenting"
+              class="soft"
+              @click="
+                replying = replying === r.id ? '' : r.id;
+                answer = '';
+              "
+            >
+              {{ replying === r.id ? "取消" : "回复" }}
+            </button>
+            <button
+              class="soft"
+              :disabled="busy"
+              @click="moderate(active, r, r.resolved ? 'reopen' : 'resolve')"
+            >
+              {{ r.resolved ? "重新打开" : "解决" }}
+            </button>
+          </div>
+          <form
+            v-if="
+              replying === r.id &&
+              active.ticket &&
+              active.commenting &&
+              !r.resolved
+            "
+            @submit.prevent="moderate(active, r, 'reply')"
+          >
+            <input
+              placeholder="以项目团队身份公开回复"
+              v-model="answer"
+              maxlength="2000"
+              required
+            />
+            <button class="black" :disabled="busy || !answer.trim()">
+              发送回复
+            </button>
+          </form>
+        </div>
       </details>
       <button
         v-if="active.ticket"
@@ -559,5 +696,24 @@ details:not([open]) summary svg {
   color: #245138;
   border-radius: 6px;
   margin: 0;
+}
+.nested {
+  padding-left: 16px;
+  border-left: 1px solid #ddd;
+}
+.event {
+  padding: 14px 0;
+  border-top: 1px solid #8883;
+  overflow-wrap: anywhere;
+}
+.event small {
+  display: block;
+  margin: 6px 0;
+}
+.event p {
+  white-space: pre-wrap;
+}
+.event .row {
+  flex-wrap: wrap;
 }
 </style>

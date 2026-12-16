@@ -25,6 +25,12 @@ public class BoardShareController {
     return shares.update(doc, id, option);
   }
 
+  @PostMapping(ROOT + "/{id}/threads/{thread}")
+  public Object moderate(@PathVariable String doc, @PathVariable String id,
+      @PathVariable String thread, @RequestBody Moderation input) {
+    return shares.moderate(doc, id, thread, input);
+  }
+
   @DeleteMapping(ROOT + "/{id}")
   public Object revoke(@PathVariable String doc, @PathVariable String id) {
     return shares.revoke(doc, id);

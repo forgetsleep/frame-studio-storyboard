@@ -43,7 +43,7 @@ public class BoardShareService {
   public record Settings(String label, Integer pinned, String password, int days,
       boolean commenting, boolean approval, boolean downloads) {}
   public record Request(String ticket, String password, String action, Integer index,
-      String guestName, String message, Integer version) {}
+      String guestName, String message, Integer version, String shotKey, String parentKey) {}
 
   private FrameDocument managed(String id) {
     var space = frames.current();
@@ -65,7 +65,7 @@ public class BoardShareService {
       view.set("appearance",appearance(link));
       view.put("protectedByPassword",link.passwordHash!=null);
       if (link.revoked || link.expires <= System.currentTimeMillis()) view.remove("ticket");
-      view.set("responses",json.valueToTree(responses.findTop50ByLinkIdOrderByCreatedAtDesc(link.id)));
+      view.set("responses",json.valueToTree(responses.findByLinkIdOrderByCreatedAtDesc(link.id)));
       return view;
     }).toList();
   }
@@ -102,7 +102,8 @@ public class BoardShareService {
   private ObjectNode appearance(BoardShare link) {
     var defaults = json.createObjectNode().put("grid",true).put("numbers",true)
         .put("labels",true).put("icons",true).put("version",true).put("status",false)
-        .put("dark",false).put("borders",false).put("playback",false).put("count","off");
+        .put("dark",false).put("borders",false).put("playback",false).put("count","off")
+        .put("hideResolved",false).put("whole",true).put("older",false);
     if (link.appearance != null) defaults.setAll((ObjectNode)parse(link.appearance));
     return defaults;
   }
@@ -193,6 +194,69 @@ public class BoardShareService {
     return shot.path("images").path(shot.path("rev").asInt()).asText("");
   }
 
+  public record Moderation(String action, String message) {}
+
+  private GuestResponse root(BoardShare link, String thread) {
+    return responses.findById(thread)
+        .filter(r -> link.id.equals(r.linkId) && "discussion".equals(r.decision) && r.parentKey == null)
+        .orElseThrow(this::denied);
+  }
+
+  public Object moderate(String id, String key, String thread, Moderation input) {
+    var doc = managed(id);
+    var link = links.findById(key).filter(l -> doc.id.equals(l.documentKey))
+        .orElseThrow(this::denied);
+    if (link.revoked || link.expires <= System.currentTimeMillis()) throw unavailable();
+    var target = root(link, thread);
+    var event = new GuestResponse();
+    event.linkId = link.id;
+    event.parentKey = target.id;
+    event.shotKey = target.shotKey;
+    event.revisionNo = target.revisionNo;
+    event.guestName = "项目团队";
+    event.decision = text(input.action);
+    event.message = "";
+    switch (event.decision) {
+      case "resolve", "reopen" -> target.resolved = event.decision.equals("resolve");
+      case "reply" -> {
+        event.message = text(input.message);
+        if (!link.commenting || target.resolved) throw denied();
+        if (event.message.isEmpty() || event.message.length()>2000)
+          throw new ResponseStatusException(BAD_REQUEST);
+      }
+      default -> throw new ResponseStatusException(BAD_REQUEST);
+    }
+    responses.save(event);
+    return Map.of("updated", true);
+  }
+
+  private List<JsonNode> shotsFor(FrameDocument doc, BoardShare link, JsonNode data) {
+    var shots = new ArrayList<JsonNode>();
+    if (link.pinned == null) {
+      db.createQuery("from FrameShot where document=:doc order by sortIndex",FrameShot.class)
+          .setParameter("doc",doc).getResultList().forEach(s -> shots.add(parse(s.content)));
+    } else data.path("shots").forEach(shots::add);
+    return shots;
+  }
+
+  // Only explicitly shared discussions are visible. Older private feedback stays private.
+  private ArrayNode discussion(BoardShare link, int version, boolean hideResolved) {
+    var rows = responses.findByLinkIdOrderByCreatedAtDesc(link.id);
+    var roots = new HashSet<String>();
+    for (var r : rows)
+      if (r.revisionNo == version && "discussion".equals(r.decision) && r.parentKey == null
+          && !(hideResolved && r.resolved)) roots.add(r.id);
+    var result = json.createArrayNode();
+    for (var r : rows) {
+      if (r.revisionNo != version || !(roots.contains(r.id) ||
+          (roots.contains(r.parentKey) && Set.of("discussion","reply").contains(r.decision)))) continue;
+      result.addObject().put("id",r.id).put("parentKey",r.parentKey).put("shotKey",r.shotKey)
+          .put("guestName",r.guestName).put("team","reply".equals(r.decision))
+          .put("message",r.message).put("resolved",r.resolved).put("createdAt",r.createdAt.toString());
+    }
+    return result;
+  }
+
   public Object open(Request req,HttpSession session) {
     if (req.ticket==null || !req.ticket.matches("[a-f0-9]{64}")) throw unavailable();
     var link = links.findByTicket(req.ticket).filter(l -> !l.revoked && l.ticket.equals(req.ticket)
@@ -205,8 +269,12 @@ public class BoardShareService {
     String action = text(req.action);
     if (!"view".equals(action) && !Objects.equals(req.version, version))
       throw new ResponseStatusException(CONFLICT,"版本已更新，请刷新后重试");
-    if (Set.of("comment","approve","changes").contains(action)) {
-      boolean comment = action.equals("comment");
+    var options = appearance(link);
+    boolean historical = link.pinned != null && version < parse(doc.content).path("version").asInt(1);
+    boolean writable = link.commenting && (!historical || options.path("older").asBoolean());
+    if (Set.of("discussion","comment","approve","changes").contains(action)) {
+      boolean comment = action.equals("comment") || action.equals("discussion");
+      if (comment && !writable) throw denied();
       if (!(comment ? link.commenting : link.approval && link.pinned!=null)) throw denied();
       String name = text(req.guestName), message = text(req.message);
       if (name.isEmpty() || name.length()>60 || message.length()>2000 || (comment && message.isEmpty()))
@@ -218,16 +286,29 @@ public class BoardShareService {
       row.decision=action;
       row.message=message;
       row.revisionNo=version;
+      if (comment) {
+        if ("discussion".equals(action)) {
+          row.shotKey = text(req.shotKey).isEmpty() ? null : req.shotKey;
+          if (req.parentKey != null) {
+            var parent = root(link, req.parentKey);
+            if (parent.revisionNo != version || parent.resolved || !Objects.equals(parent.shotKey,row.shotKey))
+              throw denied();
+            row.parentKey = parent.id;
+          }
+          if (row.shotKey != null && shotsFor(doc,link,data).stream()
+              .noneMatch(s -> row.shotKey.equals(s.path("id").asText())))
+            throw new ResponseStatusException(CONFLICT,"镜头已变更，请刷新分镜");
+        }
+        if (row.shotKey == null && !options.path("whole").asBoolean()) throw denied();
+      }
       responses.save(row);
+      if ("discussion".equals(action))
+        return Map.of("sent",true,"threads",discussion(link,version,options.path("hideResolved").asBoolean()));
       return Map.of("sent",true);
     }
     if ("download".equals(action) && !link.downloads) throw denied();
     if (!Set.of("view","image","download").contains(action)) throw denied();
-    var shots = new ArrayList<JsonNode>();
-    if (link.pinned==null) {
-      db.createQuery("from FrameShot where document=:doc order by sortIndex",FrameShot.class)
-          .setParameter("doc",doc).getResultList().forEach(s -> shots.add(parse(s.content)));
-    } else data.path("shots").forEach(shots::add);
+    var shots = shotsFor(doc,link,data);
     if ("image".equals(action)) {
       if (req.index==null || req.index<0 || req.index>=shots.size()) throw unavailable();
       String key=image(shots.get(req.index));
@@ -238,14 +319,16 @@ public class BoardShareService {
     var out=json.createObjectNode().put("name",data.path("name").asText()).put("version",version)
         .put("fixed",link.pinned!=null).put("expires",link.expires).put("commenting",link.commenting)
         .put("approval",link.approval).put("downloads",link.downloads);
-    var options = appearance(link);
+    out.put("commenting",writable).put("historical",historical);
+    if (link.commenting && action.equals("view"))
+      out.set("threads",discussion(link,version,options.path("hideResolved").asBoolean()));
     out.set("appearance",options);
     if (options.path("status").asBoolean()) out.put("status", data.path("status").asText());
     var visible=out.putArray("shots");
     var hidden=new HashSet<String>();
     data.path("hidden").forEach(n -> hidden.add(n.asText()));
     for (var shot:shots) {
-      var item=visible.addObject();
+      var item=visible.addObject().put("id",shot.path("id").asText());
       for(String k:List.of("title","voice","desc","size","camera","cast","sound","dialogue","sub","sec"))
         if(!hidden.contains(k)) item.put(k,shot.path(k).asText(""));
       String key=image(shot);

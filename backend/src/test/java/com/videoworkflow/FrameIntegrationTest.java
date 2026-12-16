@@ -38,6 +38,7 @@ class FrameIntegrationTest {
       schema += Files.readString(Path.of("../database/migrations/h2/V6__notifications.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V7__board_shares.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V8__share_appearance.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V9__guest_threads.sql"));
       for (String query : schema.split(";"))
         if (!query.isBlank()) statement.execute(query);
     }
@@ -67,6 +68,26 @@ class FrameIntegrationTest {
       assertEquals(64,ticket.length());
       String link = links+"/"+server.call(get(links),null,200).at("/0/id").asText();
       server.call(put(link),Map.of("key","dark","value",true),200);
+      server.call(put(link),Map.of("key","commenting","value",true),200);
+      String guest = "/api/guest/board";
+      server.call(post(guest),Map.of("ticket",ticket,"action","comment","version",1,
+          "guestName","旧访客","message","历史私密反馈"),200);
+      var response = server.call(post(guest),Map.of("ticket",ticket,"action","discussion","version",1,
+          "guestName","访客甲","shotKey","x","message","第一镜"),200);
+      assertEquals(1,response.path("threads").size());
+      String thread = response.at("/threads/0/id").asText();
+      assertFalse(thread.isEmpty());
+      server.call(post(links),Map.of("days",2,"commenting",true),200);
+      String second = server.call(get(links),null,200).at("/0/ticket").asText();
+      assertNotEquals(ticket,second);
+      server.call(post(guest),Map.of("ticket",second,"action","discussion","version",1,
+          "guestName","访客乙","shotKey","x","message","跨链接","parentKey",thread),403);
+      server.call(post(guest),Map.of("ticket",ticket,"action","discussion","version",1,
+          "guestName","访客甲","shotKey","y","message","错误镜头","parentKey",thread),403);
+      server.call(post(link+"/threads/"+thread),Map.of("action","resolve"),200);
+      server.call(post(guest),Map.of("ticket",ticket,"action","discussion","version",1,
+          "guestName","访客甲","shotKey","x","message","已解决","parentKey",thread),403);
+      server.call(post(link+"/threads/"+thread),Map.of("action","reopen"),200);
       server.call(put(link),Map.of("key","approval","value",true),400);
       server.call(put(link),Map.of("key","ticket","value",true),400);
       server.call(put(URL),state,409);
@@ -93,6 +114,9 @@ class FrameIntegrationTest {
       var shared = server.call(post("/api/guest/board"),request,200);
       assertTrue(shared.at("/appearance/dark").asBoolean());
       assertEquals(2,shared.path("shots").size());
+      assertEquals("x",shared.at("/shots/1/id").asText());
+      assertEquals("x",shared.at("/threads/0/shotKey").asText());
+      assertFalse(shared.toString().contains("历史私密反馈"));
       assertFalse(shared.toString().contains("保留"));
       server.call(post("/api/guest/board"),Map.of("ticket",ticket,"action","download","version",1),403);
       var repository = context.getBean(com.videoworkflow.repository.BoardShareRepository.class);

@@ -12,4 +12,10 @@ public class GuestResponse extends Base {
   @Column(length=2000)
   public String message;
   public int revisionNo;
+  @Column(length=64)
+  public String shotKey;
+  @Column(length=36)
+  public String parentKey;
+  @Column(nullable=false)
+  public boolean resolved;
 }
