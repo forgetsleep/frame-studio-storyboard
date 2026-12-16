@@ -1,3 +1,4 @@
+import { waitForReview } from "./manual-session.mjs";
 // 仅使用临时文件库与新 Chromium 上下文，不接入用户服务。
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -283,8 +284,8 @@ try {
   assert.deepEqual(errors, []);
   console.log("四个独立登录窗口已准备好。截图目录", output);
   if (manual) {
-    console.log("按回车结束验收");
-    await once(process.stdin, "data");
+    console.log("关闭全部验收窗口或按回车结束验收");
+    await waitForReview(browser);
   }
 } finally {
   await browser?.close();

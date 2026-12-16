@@ -1,3 +1,4 @@
+import { waitForReview } from "./manual-session.mjs";
 // 仅使用临时文件库与新 Chromium 上下文，不接入用户服务。
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -87,9 +88,11 @@ const shot = async (p, label) =>
   p.screenshot({ path: join(output, label + ".png") });
 const errors = [];
 async function account(username, displayName) {
-  const p = await (await browser.newContext({
-    viewport: manual ? null : { width: 1440, height: 900 },
-  })).newPage();
+  const p = await (
+    await browser.newContext({
+      viewport: manual ? null : { width: 1440, height: 900 },
+    })
+  ).newPage();
   p.on("pageerror", (e) => errors.push(e.message));
   await call(p, "/auth/register", {
     username,
@@ -210,7 +213,7 @@ try {
     console.log(
       "Julian 管理团队，李然待确认，王明可切换为 liran，未登录窗口请注册 newcomer@example.org。测试密码 isolated-4d1-test。回车结束。",
     );
-    await once(process.stdin, "data");
+    await waitForReview(browser);
   } else {
     await shot(guest, "03-未登录邀请落地页");
     await shot(editor, "04-账号匹配邀请页面");

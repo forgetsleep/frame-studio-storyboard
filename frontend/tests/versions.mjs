@@ -60,6 +60,39 @@ export async function checkVersions({
     .filter({ hasText: "第一轮审阅" })
     .click({ timeout: 6000 });
   assert.equal(await writer.locator(".history-box .black").count(), 0);
+  if (process.argv.includes("--compare")) {
+    await writer.locator(".toggle-compare").click();
+    await writer.locator(".compare .field").first().waitFor();
+    await p.locator(".revisions button").first().click();
+    await p.getByLabel("版本名称").fill("第二轮审阅");
+    await p.getByRole("button", { name: "保存并创建新版" }).click();
+    await p.locator(".history-box").waitFor({ state: "hidden" });
+    await open(p);
+    await p.locator(".toggle-compare").click();
+    await p.getByText("所比较的字段没有变化").waitFor();
+    await p.getByLabel("基准版本").selectOption("1");
+    await p.getByLabel("对照版本").selectOption("2");
+    const result = p.locator(".compare .field .pair");
+    assert.match(
+      await result.locator("div").last().innerText(),
+      /修改后的开场/,
+    );
+    await shot(p, "19-历史比较");
+    await p.getByTitle("交换版本").click();
+    assert.match(
+      await result.locator("div").first().innerText(),
+      /修改后的开场/,
+    );
+    await p.getByLabel("只看变化").uncheck();
+    assert.equal(await p.locator(".compare article").count(), 3);
+    await p.getByLabel("只看变化").check();
+    await p.getByTitle("交换版本").click();
+    assert.equal(
+      (await call(p, path)).docs.find((d) => d.id === doc).version,
+      3,
+    );
+    console.log("对照、交换、筛选、只读比较通过");
+  }
   if (!manual) {
     await p.setViewportSize({ width: 390, height: 740 });
     assert(

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import VersionCompare from "./VersionCompare.vue";
 import { demo } from "./api/client";
 import { versionCommand } from "./api/workspace";
 import { src } from "./storage/media";
@@ -17,6 +18,7 @@ const store = useStudio();
 const dialog = ref<HTMLDialogElement>();
 const history = ref<Snapshot[]>([]);
 const selected = ref<Snapshot>();
+const comparing = ref(false);
 const name = ref(""),
   query = ref("");
 function author(v: Snapshot) {
@@ -91,6 +93,7 @@ const changes = computed(() => {
   return rows;
 });
 async function show() {
+  comparing.value = false;
   selected.value = undefined;
   history.value = [];
   query.value = name.value = note.value = error.value = "";
@@ -171,11 +174,25 @@ async function commit() {
   >
     <div class="row heading">
       <History /><strong class="grow">版本历史</strong>
+      <button
+        v-if="history.length"
+        class="toggle-compare"
+        @click="comparing = !comparing"
+        :disabled="busy"
+      >
+        {{ comparing ? "返回历史" : "版本比较" }}
+      </button>
       <button title="关闭历史" :disabled="busy" @click="dialog?.close()">
         <X />
       </button>
     </div>
-    <div class="history-body">
+    <VersionCompare
+      v-if="comparing"
+      :doc="doc"
+      :history="history"
+      :initial="selected?.data.version ?? history[0].data.version"
+    />
+    <div v-show="!comparing" class="history-body">
       <div class="revisions">
         <button
           :class="{ active: !selected }"
@@ -312,7 +329,7 @@ async function commit() {
       </section>
     </div>
     <div v-if="error" role="alert">{{ error }}</div>
-    <div class="row actions">
+    <div v-show="!comparing" class="row actions">
       <small class="grow">{{
         selected && !disabled
           ? demo
@@ -353,6 +370,12 @@ async function commit() {
 .actions {
   padding: 14px 20px;
   flex-wrap: wrap;
+}
+.toggle-compare {
+  background: #edeef0;
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-size: 13px;
 }
 .heading {
   font-size: 16px;
