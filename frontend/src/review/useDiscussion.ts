@@ -71,6 +71,7 @@ export function provideDiscussion(id: string, sharedSpace?: string) {
         team: boolean;
         attachment?: string;
         reply?: Note;
+        mentions?: string[];
         edit?: Note;
         editText?: string;
       }

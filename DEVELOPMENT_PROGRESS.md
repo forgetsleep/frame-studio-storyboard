@@ -36,3 +36,7 @@
 
 ## 4D-1 · 个人与团队工作空间
 在 frame_workspaces 上增加团队归属、成员、限时邀请及项目参与人。个人历史 ID 沿用，分镜、评论、素材、版本按登录身份及空间校验。详见 docs/4D-1.md、docs/UI_BACKLOG.md 和 tests/files4d.txt。停在 4D-1 待验收。
+
+## 4D-3
+- 新增团队提醒、回复通知、镜头定位、近期在线与团队审阅动态。保存冲突时可导出本地草稿。V6 增加 frame_notifications。
+- 四账号验收、迁移和适用范围见 [4D-3](docs/4D-3.md)。

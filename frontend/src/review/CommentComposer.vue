@@ -9,6 +9,19 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ sent: [id: string]; pause: [] }>();
 const { feed, change, drafts } = useDiscussion();
+import { team, roster } from "../api/spaces";
+import { user } from "../api/auth";
+const colleagues = computed(() =>
+  roster.value.filter((m) => m.id !== user.value?.id),
+);
+function mention(e: Event) {
+  const el = e.target as HTMLSelectElement;
+  if (el.value) {
+    (draft.value.mentions ??= []).push(el.value);
+    el.value = "";
+    input.value?.focus();
+  }
+}
 const busy = ref(false),
   failure = ref(""),
   input = ref<HTMLTextAreaElement>(),
@@ -94,6 +107,7 @@ async function send() {
             action: "post",
             shotId: target,
             text: d.text,
+            mentions: d.mentions,
             parent: d.reply?.id,
             offset: props.offset,
             team: scope.value,
@@ -131,6 +145,31 @@ async function send() {
     <small v-if="!draft.edit && !draft.reply && (body || draft.attachment)"
       >发送至{{ number ? "镜头 " + number : "整个分镜" }}</small
     >
+    <div
+      class="row"
+      style="flex-wrap: wrap"
+      v-if="team && feed.internal && !draft.edit && colleagues.length"
+    >
+      <select aria-label="提醒成员" :disabled="busy" @change="mention">
+        <option value="">@ 提醒成员</option>
+        <option
+          v-for="m in colleagues"
+          :key="m.id"
+          :value="m.id"
+          :disabled="draft.mentions?.includes(m.id)"
+        >
+          {{ m.displayName }} · {{ m.job || "成员" }}
+        </option>
+      </select>
+      <button
+        type="button"
+        v-for="(id, i) in draft.mentions"
+        :key="id"
+        @click="draft.mentions?.splice(i, 1)"
+      >
+        @{{ colleagues.find((m) => m.id === id)?.displayName || "已离开" }} ×
+      </button>
+    </div>
     <textarea
       ref="input"
       v-model="body"

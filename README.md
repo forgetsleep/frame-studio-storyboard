@@ -1,4 +1,6 @@
-# 绘镜 Storyboard · 4D-2
+# 绘镜 Storyboard · 4D-3
+
+[协作提醒与冲突保护](docs/4D-3.md) · 手动验收运行 `bash ./验收4D-3.command`。使用 MySQL 时先备份并应用 V6。
 
 [项目分工说明与验收](docs/4D-2.md) · 手动验收运行 `bash ./验收4D-2.command`。
 ## 协作开发
@@ -9,7 +11,7 @@
 (cd frontend && npm ci && npx playwright install chromium)
 (cd backend && mvn test)
 (cd frontend && npm run test:unit && npm run build)
-bash ./验收4D-1R.command --auto
+bash ./验收4D-3.command --auto
 ```
 
 运行 `bash ./验收4D-1R.command` 进入隔离手动验收，详见 [邀请验收说明](docs/4D-1R.md)。测试账号仅供本地使用。

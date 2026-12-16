@@ -13,6 +13,7 @@ import static org.springframework.http.HttpStatus.*;
 @Service
 @Transactional
 public class DiscussionService {
+  private final FrameInbox inbox;
   private final ReviewCommentRepository comments;
   private final ReviewEventRepository events;
   private final ReviewGrantRepository grants;
@@ -26,7 +27,7 @@ public class DiscussionService {
   private static final String OWNER="项目负责人";
   private static final Set<String> JOBS=Set.of("制片人","导演","编剧","分镜师","剪辑师","团队成员","客户","外部审阅者");
 
-  DiscussionService(ReviewCommentRepository comments, ReviewEventRepository events,
+  DiscussionService(FrameInbox inbox, ReviewCommentRepository comments, ReviewEventRepository events,
       ReviewGrantRepository grants, AccountRepository accounts, FrameWorkspaceRepository spaces,
       FrameItemRepository items, SpaceAccess access, AuthService auth, ObjectMapper json, FrameAssetService assets) {
     this.comments=comments;
@@ -35,6 +36,7 @@ public class DiscussionService {
     this.accounts=accounts;
     this.spaces=spaces;
     this.items=items;
+    this.inbox = inbox;
     this.access = access;
     this.auth=auth;
     this.json=json;
@@ -195,7 +197,7 @@ public class DiscussionService {
   }
 
   public record Command(String action,String id,String shotId,String text,Boolean team,
-      String parent,Double offset,String attachment,String username,String job,String authorId) {}
+      String parent,Double offset,String attachment,String username,String job,String authorId,Set<String> mentions) {}
 
   private static void check(boolean valid) {
     if(!valid)throw new ResponseStatusException(BAD_REQUEST,"请检查评论、目标或图片格式");
@@ -232,6 +234,7 @@ public class DiscussionService {
     }
     var rows=visible(a);
     var c=new ReviewComment();
+    String replyTo = null;
     String action;
     if("post".equals(cmd.action)){
       c.boardKey=a.key();
@@ -249,6 +252,7 @@ public class DiscussionService {
       if(cmd.parent!=null){
         var parent=find(rows,cmd.parent);
         check(c.shotId.equals(parent.shotId));
+        replyTo = parent.authorId;
         c.parent=parent.id;
         c.team=parent.team || Boolean.TRUE.equals(cmd.team);
         c.cue=parent.cue;
@@ -261,7 +265,7 @@ public class DiscussionService {
       switch(cmd.action) {
         case "edit","delete" -> {
           if(!own)throw new ResponseStatusException(FORBIDDEN);
-          if("delete".equals(cmd.action)){ comments.delete(c); return Map.of("id",c.id); }
+          if("delete".equals(cmd.action)){ inbox.deleteComment(c.id); comments.delete(c); return Map.of("id",c.id); }
           action="编辑评论";
         }
         case "resolve","open" -> {
@@ -277,6 +281,7 @@ public class DiscussionService {
       check(c.message.length()<=2000 && (!c.message.isEmpty()||c.attachment!=null));
     }
     comments.save(c);
+    if ("post".equals(cmd.action)) inbox.deliver(a.doc,c,cmd.mentions,replyTo);
     record(a.key(),c.shotId,action,a.actor,a.job,c);
     return Map.of("id",c.id);
   }

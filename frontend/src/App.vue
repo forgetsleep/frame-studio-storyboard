@@ -37,6 +37,8 @@ import {
 import { useStudio } from "./store";
 import { project, documentOf, statuses, blank, type Doc } from "./service";
 import ScriptView from "./components/workspace/Script.vue";
+import TeamInbox from "./TeamInbox.vue";
+const unreadCount = ref(0);
 import Board from "./Board.vue";
 import { demo } from "./api/client";
 import { status, failed, schedule, pending } from "./api/workspace";
@@ -267,6 +269,22 @@ function create() {
   store.log("新建" + modal.value + " · " + name.value);
   modal.value = "";
 }
+import { conflict, workspaceRevision } from "./api/workspace";
+function downloadConflict() {
+  const file = new Blob(
+    [JSON.stringify({ revision: workspaceRevision(), data: d }, null, 2)],
+    { type: "application/json" },
+  );
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "未保存工作区-" + Date.now() + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+function reloadConflict() {
+  if (confirm("放弃本页尚未保存的修改并加载服务器版本？请先下载本地草稿。"))
+    location.reload();
+}
 function archive(id: string) {
   const p = d.projects.find((a) => a.id === id)!;
   p.archived = !p.archived;
@@ -275,6 +293,32 @@ function archive(id: string) {
 }
 </script>
 <template>
+  <Teleport to="body"
+    ><div
+      v-if="conflict"
+      role="alert"
+      style="
+        position: fixed;
+        z-index: 99999;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #23242b;
+        color: white;
+        padding: 16px;
+        border-radius: 12px;
+        max-width: 94vw;
+        width: max-content;
+      "
+    >
+      保存冲突 · 本地改动尚未提交，请下载草稿后再刷新。
+      <button style="color: inherit" @click="downloadConflict">
+        下载本地草稿</button
+      ><button style="color: inherit" @click="reloadConflict">
+        加载最新版本
+      </button>
+    </div></Teleport
+  >
   <div class="shell" @click="menu = false">
     <div
       v-if="demo || status"
@@ -283,7 +327,9 @@ function archive(id: string) {
       role="status"
     >
       {{ demo ? "本地演示模式" : status }}
-      <button v-if="failed" @click="schedule(d, true)">重试</button>
+      <button v-if="failed && !conflict" @click="schedule(d, true)">
+        重试
+      </button>
     </div>
     <div v-if="outdated && !message" class="toast refresh-team" role="status">
       <span>{{
@@ -306,7 +352,9 @@ function archive(id: string) {
         @click="doc ? (drawer = !drawer) : (collapsed = !collapsed)"
       >
         <PanelLeft /></button
-      ><button title="动态" @click="router.push('/2')"><Inbox /></button>
+      ><button title="动态" @click="router.push('/2')">
+        <Inbox /><b v-if="team && unreadCount">{{ unreadCount }}</b>
+      </button>
       <div class="grow" />
       <footer aria-label="帮助与本地账户">
         <button title="帮助" @click="guide = true"><HelpCircle /></button
@@ -361,7 +409,8 @@ function archive(id: string) {
           drawer = false;
         "
       >
-        <component :is="icons[i]" />{{ n }}
+        <component :is="icons[i]" />{{ n
+        }}<b v-if="i === 2 && team && unreadCount">{{ unreadCount }}</b>
       </button>
       <hr />
       <div class="row muted">
@@ -409,6 +458,13 @@ function archive(id: string) {
       </div>
     </aside>
     <div v-if="store.error" class="error">{{ store.error }}</div>
+    <TeamInbox
+      v-if="doc && team"
+      :key="active?.id"
+      :show="false"
+      :docs="d.docs"
+      @count="unreadCount = $event"
+    />
     <ReadOnlyDocument
       v-if="
         doc &&
@@ -601,7 +657,15 @@ function archive(id: string) {
         </template>
       </section>
       <section class="contents">
-        <template v-if="!page || page === 4">
+        <TeamInbox
+          v-if="team"
+          :key="active?.id"
+          :show="page === 2"
+          :docs="d.docs"
+          @count="unreadCount = $event"
+        />
+        <template v-if="team && page === 2"></template
+        ><template v-else-if="!page || page === 4">
           <div class="row muted">
             <ChevronDown /><Folder />{{
               page ? "已归档" : current ? "子项目" : "项目"

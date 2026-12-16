@@ -15,6 +15,7 @@ import static org.springframework.http.HttpStatus.*;
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class TeamService {
+  private final FrameInbox inbox;
   private final FrameProjectPolicy policy;
   private final FrameWorkspaceRepository spaces;
   private final WorkspaceMembers members;
@@ -24,13 +25,14 @@ public class TeamService {
   private final InvitationDeliveryService delivery;
   private final SecureRandom random = new SecureRandom();
 
-  TeamService(FrameProjectPolicy policy, FrameWorkspaceRepository spaces, WorkspaceMembers members,
+  TeamService(FrameInbox inbox, FrameProjectPolicy policy, FrameWorkspaceRepository spaces, WorkspaceMembers members,
       WorkspaceInvitations invitations, SpaceAccess access, AuthService auth, InvitationDeliveryService delivery) {
     this.policy = policy;
     this.delivery = delivery;
     this.spaces = spaces;
     this.members = members;
     this.invitations = invitations;
+    this.inbox = inbox;
     this.access = access;
     this.auth = auth;
   }
@@ -105,6 +107,7 @@ public class TeamService {
     if (userId != null) manage(space, row.permission);
     if (input == null) {
       policy.removeMember(space, row.account.id);
+      inbox.leave(row.id);
       members.delete(row);
     }
     else {

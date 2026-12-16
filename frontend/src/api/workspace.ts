@@ -11,6 +11,7 @@ type State = Pick<Studio, "projects" | "docs"> & {
 let state: State;
 export const status = ref("");
 export const pending = ref(false);
+export const conflict = ref(false);
 export const failed = ref(false);
 export async function loadWorkspace() {
   state = await api<State>("/frame/workspace");
@@ -71,6 +72,7 @@ async function save(data: Studio) {
     pending.value = sent !== generation;
     status.value = "已保存";
   } catch (e) {
+    conflict.value = e instanceof ApiError && e.status === 409;
     failed.value = true;
     status.value =
       e instanceof ApiError && e.status === 401

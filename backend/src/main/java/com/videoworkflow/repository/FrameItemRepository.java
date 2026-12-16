@@ -18,6 +18,13 @@ public class FrameItemRepository {
     return result;
   }
 
+  public Set<String> reviewTargets(FrameWorkspace space) {
+    var rows = db.createQuery(
+        "select concat(s.document.id, '/', s.clientId) from FrameShot s where s.workspace = :space",
+        String.class).setParameter("space", space).getResultList();
+    return new HashSet<>(rows);
+  }
+
   public void insert(FrameItem row) {
     db.persist(row);
   }

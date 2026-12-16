@@ -35,6 +35,7 @@ class FrameIntegrationTest {
       schema += Files.readString(Path.of("../database/migrations/h2/V3__reviews.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V4__teams.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V5__inviter.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V6__notifications.sql"));
       for (String query : schema.split(";"))
         if (!query.isBlank()) statement.execute(query);
     }

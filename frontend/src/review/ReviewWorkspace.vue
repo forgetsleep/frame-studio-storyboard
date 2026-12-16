@@ -93,6 +93,20 @@ function eventTarget(id: string, commentId?: string) {
     feed.value?.comments.find((c) => c.id === commentId),
   );
 }
+import { useRoute } from "vue-router";
+const route = useRoute();
+let jumped = false;
+watch(
+  feed,
+  (f) => {
+    if (!f || external || jumped || route?.query.review !== "1") return;
+    jumped = true;
+    const comment = f.comments.find((c) => c.id === route.query.comment);
+    const target = comment?.shotId || String(route.query.shot || "");
+    if (!target || number(target)) eventTarget(target, comment?.id);
+  },
+  { immediate: true },
+);
 function move(n: number) {
   const s = doc.shots[index.value + n];
   if (s) pick(s.id);

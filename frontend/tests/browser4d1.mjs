@@ -88,7 +88,9 @@ const shot = async (p, label) =>
   p.screenshot({ path: join(output, label + ".png") });
 const errors = [];
 async function account(username, displayName) {
-  const p = await browser.newPage({ viewport: manual ? null : { width: 1440, height: 900 } });
+  const p = await browser.newPage({
+    viewport: manual ? null : { width: 1440, height: 900 },
+  });
   p.on("pageerror", (e) => errors.push(e.message));
   await call(p, "/auth/register", {
     username,
@@ -119,7 +121,7 @@ async function addProject(p, title, space, withBoard = false) {
 }
 async function revealNav(p) {
   const toggle = p.locator("button.mobile").first();
-  if (await toggle.isVisible() && !(await p.locator(".nav.drawer").count())) {
+  if ((await toggle.isVisible()) && !(await p.locator(".nav.drawer").count())) {
     await toggle.click();
   }
 }
@@ -227,6 +229,24 @@ try {
   if (projectRoles) {
     const { checkRoles } = await import("./project-roles.mjs");
     await checkRoles({ owner, editor, writer, manual, shot });
+    if (process.argv.includes("--collaboration")) {
+      const { checkCollaboration } = await import("./collaboration.mjs");
+      await checkCollaboration({
+        owner,
+        editor,
+        writer,
+        client,
+        team,
+        doc,
+        feed,
+        call,
+        manual,
+        shot,
+        base,
+        start,
+        stop,
+      });
+    }
   }
   assert.deepEqual(errors, []);
   console.log("四个独立登录窗口已准备好。截图目录", output);
