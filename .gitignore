@@ -1,0 +1,23 @@
+.env
+storage/*
+!storage/.gitkeep
+frontend/node_modules/
+frontend/dist*/
+frontend/proof/
+backend/target/
+.DS_Store
+backups/
+
+# Local acceptance output and delivery archives
+/tests/
+/*.tgz
+/*.sha256
+*.log
+*.mv.db
+*.trace.db
+*.pem
+*.key
+.env.*
+!.env.example
+.idea/
+.vscode/

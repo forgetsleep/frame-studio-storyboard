@@ -1,0 +1,176 @@
+import { build } from "esbuild";
+import assert from "node:assert/strict";
+import { zipSync, unzipSync } from "fflate";
+// 测试替身仅提供临时文件表和快照表，导出与恢复使用生产实现。
+const files = new Map(),
+  history = new Map();
+globalThis.localStorage = {
+  getItem: () => null,
+  setItem: (k, v) => JSON.parse(v),
+};
+globalThis.indexedDB = {
+  open(name) {
+    const table = name === "frame-media" ? files : history;
+    const req = {
+      result: {
+        close() {},
+        transaction() {
+          const store = {
+            get(key) {
+              let r = { result: table.get(key) };
+              queueMicrotask(() => r.onsuccess());
+              return r;
+            },
+            put(v, k) {
+              table.set(k, v);
+              queueMicrotask(() => tx.oncomplete());
+            },
+            add(v) {
+              let r = {};
+              table.set(v.data.id + v.data.version, v);
+              queueMicrotask(() => {
+                r.onsuccess();
+                tx.oncomplete();
+              });
+              return r;
+            },
+            index() {
+              return {
+                getAll(k) {
+                  queueMicrotask(() => tx.oncomplete());
+                  return {
+                    result: [...table.values()].filter((h) => h.data.id === k),
+                  };
+                },
+              };
+            },
+          };
+          const tx = { objectStore: () => store };
+          return tx;
+        },
+      },
+    };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  },
+};
+const out = await build({
+  stdin: {
+    contents: [
+      "service",
+      "history",
+      "services/export",
+      "services/backup",
+      "services/suggestions",
+      "storage/media",
+      "components/editor/drawing",
+    ]
+      .map((s) => "export * from './src/" + s + "'")
+      .join(";"),
+    resolveDir: process.cwd(),
+  },
+  define: { "import.meta.env": JSON.stringify({ VITE_DATA_MODE: "demo" }) },
+  platform: "node",
+  write: false,
+  bundle: true,
+  format: "cjs",
+});
+const m = {};
+const { createRequire } = await import("node:module");
+new Function("module", "require", out.outputFiles[0].text)(
+  m,
+  createRequire(import.meta.url),
+);
+const {
+  initial,
+  candidates,
+  put,
+  read,
+  metadata,
+  collect,
+  bundle,
+  restore,
+  unpack,
+  archive,
+  versions,
+  pdf,
+  csv,
+  hit,
+  layer,
+} = m.exports;
+const state = initial(),
+  board = state.docs[1];
+const tempo = candidates(board, [], 8, "压缩到17秒", 0);
+assert.equal(
+  Math.round(tempo.reduce((a, c) => a + Number(c.after), 0) * 100),
+  1700,
+);
+assert.equal(
+  candidates(board, [board.selected], 5, "航拍远景", 0)[0].after,
+  "远景",
+);
+assert.equal(candidates(state.docs[0], [], 2, "", 0).length, 11);
+assert.equal(board.shots[0].size, "大远景");
+const l = Object.assign(layer("矩形", 0, 0), { w: 100, h: 10, angle: 90 });
+assert(hit(l, 0, 40));
+assert(!hit(l, 40, 0));
+board.shots[0].title = '测试,"换行\n"';
+assert(csv(board).includes('测试,""换行\n""'));
+const data = await pdf([new Uint8Array([1, 2]), new Uint8Array([2])]).text();
+assert(data.includes("/Count 2"));
+assert(
+  data.slice(+data.split("startxref\n")[1].split("\n")[0]).startsWith("xref"),
+);
+const original = await put(new Blob(["original"], { type: "image/png" })),
+  preview = await put(new Blob(["preview"], { type: "image/png" })),
+  audio = await put(new Blob(["music"], { type: "audio/wav" }));
+state.catalog[original] = metadata("主角", "image/png");
+state.assets.push(original);
+state.scenes[preview] = await put(
+  new Blob([
+    JSON.stringify({
+      width: 1280,
+      height: 720,
+      layers: [{ ...layer("图片", 0, 0), key: original }],
+    }),
+  ]),
+);
+state.sources[preview] = [original];
+for (const s of board.shots) s.images = [preview];
+board.tracks = [
+  {
+    key: audio,
+    start: 0,
+    trim: 0,
+    end: 2,
+    duration: 2,
+    volume: 80,
+    fadeIn: 0,
+    fadeOut: 0,
+    peaks: [20, 80],
+  },
+];
+await archive(board, "导入前测试", () => {});
+board.version++;
+const bytes = new Uint8Array(
+  await (await bundle(await collect(state, "coast"))).arrayBuffer(),
+);
+const unpacked = unzipSync(bytes);
+delete unpacked["files/0"];
+assert.throws(() => unpack(zipSync(unpacked)), /缺少素材/);
+const imported = await restore(bytes, state);
+assert.notEqual(imported, "coast");
+const doc = state.docs.find((d) => d.parent === imported && d.type === "分镜");
+assert.notEqual(doc.id, "summer");
+assert.equal((await versions(doc.id))[0].note, "导入前测试");
+assert.equal(await (await read(doc.tracks[0].key)).text(), "music");
+const img = doc.shots[0].images[0];
+assert.notEqual(img, preview);
+assert.equal(await (await read(img)).text(), "preview");
+const scene = JSON.parse(await (await read(state.scenes[img])).text());
+assert.equal(await (await read(scene.layers[0].key)).text(), "original");
+assert.equal(state.docs.length, 4);
+assert.equal(state.docs.at(-1).id, "summer");
+console.log(
+  "PASS suggestions, tempo, hit testing, CSV, PDF xref, incomplete package rejection, project backup + import with tracks, history and editable layers",
+);

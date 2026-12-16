@@ -1,0 +1,691 @@
+<script setup lang="ts">
+import { demo } from "./api/client";
+import Transfer from "./components/Transfer.vue";
+import { src, notify } from "./storage/media";
+import Assistant from "./components/ai/Assistant.vue";
+import Library from "./components/assets/Library.vue";
+import { computed, ref, onUnmounted, watch, nextTick } from "vue";
+import { useRoute } from "vue-router";
+import {
+  LayoutGrid,
+  Table2,
+  Minus,
+  Plus,
+  Eye,
+  CheckSquare,
+  Play,
+  PanelRight,
+  PanelLeft,
+  Pencil,
+  MessageCircle,
+  Clock3,
+  ChevronLeft,
+  ChevronRight,
+  Mic,
+  Video,
+  User,
+  Headphones,
+  Monitor,
+  Undo2,
+  X,
+  Bot,
+  FileText,
+  Images,
+  SlidersHorizontal,
+  Activity,
+  Type,
+} from "lucide-vue-next";
+import { blank, id, statuses, fields, type Shot, type Doc } from "./service";
+import { useStudio } from "./store";
+const { doc: a, project } = defineProps<{
+  doc: Doc;
+  project: { id: string; name: string };
+}>();
+defineEmits(["nav"]);
+const store = useStudio(),
+  route = useRoute();
+const shots = computed(() => a.shots),
+  index = computed(() =>
+    Math.max(
+      0,
+      a.shots.findIndex((s) => s.id === a.selected),
+    ),
+  ),
+  shot = computed(() => shots.value[index.value]);
+const total = computed(() => a.shots.reduce((t, s) => t + Number(s.sec), 0));
+const time = (t: number) =>
+  Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+const icons = {
+  title: Type,
+  voice: Mic,
+  dialogue: Mic,
+  camera: Video,
+  desc: Activity,
+  size: Video,
+  cast: User,
+  sound: Headphones,
+  sub: Monitor,
+  sec: Clock3,
+};
+import ReviewWorkspace from "./review/ReviewWorkspace.vue";
+import { provideDiscussion } from "./review/useDiscussion";
+provideDiscussion(a.id);
+const reviewTarget = ref(""),
+  activityTab = ref(false);
+function enterReview(target = "", activity = false) {
+  if (panel.value === 2) return;
+  reviewTarget.value = target;
+  activityTab.value = activity;
+  panel.value = -1;
+  selection.value = false;
+  more.value = "";
+  review.value = true;
+}
+function playNote(id: string, seconds: number) {
+  const i = a.shots.findIndex((s) => s.id === id);
+  if (i < 0) return;
+  review.value = false;
+  jump(i);
+  nextTick(() => locate(seconds));
+}
+import Grid from "./components/storyboard/Grid.vue";
+const img = (s: Shot) => s.images[s.rev];
+const panel = ref(-1),
+  table = ref(false),
+  cols = ref(4),
+  mode = ref(route.query.play ? "动态分镜" : ""),
+  review = ref(false),
+  elements = ref(false),
+  selection = ref(false),
+  chosen = ref<string[]>([]),
+  more = ref(""),
+  drag = ref(""),
+  undo = ref<string[]>([]);
+const locked = computed(() => panel.value === 2 || review.value);
+function resetEditing() {
+  editing.value = more.value = drag.value = "";
+  chosen.value = [];
+  selection.value = false;
+  undo.value = [];
+  redo.value = [];
+  panel.value = -1;
+}
+const redo = ref<string[]>([]),
+  help = ref<HTMLDialogElement>();
+function save() {
+  redo.value = [];
+  undo.value.push(JSON.stringify(a.shots));
+  if (undo.value.length > 35) undo.value.shift();
+}
+function restore(forward = false) {
+  const stack = forward ? redo : undo,
+    other = forward ? undo : redo;
+  editing.value = "";
+  if (!locked.value && stack.value.length) {
+    other.value.push(JSON.stringify(a.shots));
+    const existing = new Map(a.shots.map((s) => [s.id, s]));
+    const previous: Shot[] = JSON.parse(stack.value.pop()!);
+    for (const s of previous) {
+      const now = existing.get(s.id);
+      if (now) s.comments = now.comments;
+      if (!demo && now && now.images.length > s.images.length) {
+        s.images = now.images;
+        s.imageHistory = now.imageHistory;
+      }
+      if (now?.locked) {
+        s.locked = true;
+        s.images = now.images;
+        s.rev = now.rev;
+      }
+    }
+    a.shots = previous;
+    if (!previous.some((s) => s.id === a.selected)) a.selected = previous[0].id;
+    chosen.value = [];
+    more.value = "";
+    store.touch(a, "撤销");
+  }
+}
+function change(s: Shot, k: keyof typeof fields, val: string) {
+  if (editing.value !== s.id + k) {
+    save();
+    editing.value = s.id + k;
+  }
+  if (k === "sec") s.sec = Math.min(3600, Math.max(0.1, Number(val) || 1));
+  else s[k] = val;
+  store.touch(a);
+}
+function add(i: number, s?: Shot) {
+  save();
+  const n = s
+    ? { ...JSON.parse(JSON.stringify(s)), id: id(), comments: [] }
+    : blank();
+  a.shots.splice(i, 0, n);
+  a.selected = n.id;
+  store.touch(a, "新增镜头");
+}
+function remove(ids: string[]) {
+  if (locked.value || !confirm("删除选中的 " + ids.length + " 个镜头？"))
+    return;
+  save();
+  a.shots = a.shots.filter((s) => !ids.includes(s.id));
+  if (!a.shots.length) a.shots.push(blank());
+  chosen.value = [];
+  a.selected = shot.value.id;
+  store.touch(a, "移除镜头");
+}
+function drop(i: number) {
+  const j = a.shots.findIndex((s) => s.id === drag.value);
+  if (locked.value || j < 0 || i === j) return;
+  save();
+  a.shots.splice(i, 0, ...a.shots.splice(j, 1));
+  drag.value = "";
+  store.touch(a, "调整镜序");
+}
+function focus(s: Shot) {
+  if (panel.value === 2) return;
+  a.selected = s.id;
+  mode.value = "编辑器";
+}
+function image(url: string, target = shot.value) {
+  if (target.locked || locked.value || !a.shots.includes(target))
+    return notify("当前画面已锁定");
+  save();
+  target.rev = target.images.push(url) - 1;
+  if (!demo) {
+    const item = store.d.catalog[url];
+    (target.imageHistory ??= [])[target.rev] = {
+      assetId: url,
+      at: Date.now(),
+      prompt: target.prompt,
+      reference: target.reference,
+      source: store.d.scenes[url]
+        ? "画布"
+        : item?.kind === "AI生成素材"
+          ? "AI生成"
+          : "上传",
+      model: item?.details["模型"],
+    };
+  }
+  store.touch(a, "更新画面");
+}
+import Revisions from "./components/assets/Revisions.vue";
+function receive(e: DragEvent, i: number) {
+  const key = e.dataTransfer?.getData("application/x-frame");
+  if (key && store.d.catalog[key]) {
+    if (!store.d.catalog[key].type.startsWith("image")) return;
+    a.selected = a.shots[i].id;
+    image(key);
+    store.d.catalog[key].used = Date.now();
+  } else drop(i);
+}
+import Generate from "./components/editor/Generate.vue";
+import CanvasEditor from "./components/editor/CanvasEditor.vue";
+const linkRole = ref("参考图");
+function attachAsset(e: Event) {
+  const input = e.target as HTMLSelectElement;
+  if (input.value) {
+    (shot.value.attachments ??= []).push({
+      key: input.value,
+      role: linkRole.value,
+    });
+    store.d.catalog[input.value].used = Date.now();
+    input.value = "";
+    store.touch(a, "关联素材");
+  }
+}
+const editor = ref<InstanceType<typeof CanvasEditor>>();
+function jump(i: number) {
+  if (!a.shots[i] || (editor.value && !editor.value.check())) return;
+  if (a.shots[i]) {
+    a.selected = a.shots[i].id;
+    current.value = start(i);
+  }
+}
+function close() {
+  if (editor.value && !editor.value.check()) return;
+  mode.value = "";
+}
+import Version from "./Version.vue";
+import Comments from "./Comments.vue";
+const tabs = ["助手", "评论", "分镜脚本", "图像", "字段设置", "活动"];
+const draft = ref<Shot[]>([]),
+  editing = ref("");
+const library = computed(() => [
+  ...new Set<string>(
+    store.d.docs.flatMap((b) => b.shots.flatMap((s) => s.images)),
+  ),
+]);
+watch(panel, (v) => {
+  if (v === 2) {
+    draft.value = JSON.parse(JSON.stringify(a.shots));
+    selection.value = false;
+    chosen.value = [];
+    more.value = "";
+  }
+});
+function apply() {
+  save();
+  draft.value.forEach((s, i) => {
+    for (const k of a.order) {
+      if (k === "sec")
+        a.shots[i].sec = Math.max(0.1, Math.min(3600, Number(s.sec) || 1));
+      else a.shots[i][k] = s[k];
+    }
+  });
+  store.touch(a, "保存分镜脚本");
+  panel.value = -1;
+}
+import Fields from "./components/Fields.vue";
+import Timeline from "./components/timeline/Timeline.vue";
+import { usePlayback } from "./composables/usePlayback";
+const playback = usePlayback(a, index, mode, locked, total, jump);
+const { current, play, pause, undoTiming, start, locate, captions } = playback;
+function key(e: KeyboardEvent) {
+  if (review.value) return;
+  if (document.querySelector("dialog[open],.veil")) return;
+  if (
+    e.isComposing ||
+    (e.target as HTMLElement)?.closest(
+      "input,textarea,select,[contenteditable=true]",
+    )
+  )
+    return;
+  const mod = e.ctrlKey || e.metaKey,
+    k = e.key.toLowerCase();
+  if (!mode.value && !locked.value) {
+    if (mod && ["a", "d", "s"].includes(k)) {
+      e.preventDefault();
+      if (k === "a") {
+        selection.value = true;
+        chosen.value = shots.value.map((s) => s.id);
+      }
+      if (k === "d") add(index.value + 1, shot.value);
+      if (k === "s") {
+        try {
+          store.persistRevision(a);
+          if (demo) notify("当前稿已保存");
+        } catch {
+          notify("存储空间不足");
+        }
+      }
+    }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      remove(chosen.value.length ? chosen.value : [shot.value.id]);
+    }
+    if (e.code === "Space") {
+      e.preventDefault();
+      mode.value = "动态分镜";
+      nextTick(play);
+    }
+  }
+  if (e.key === "Escape") {
+    if (mode.value) close();
+    else panel.value = -1;
+  }
+  if (editor.value) {
+    if (e.key === "Delete") editor.value.remove();
+    if (mod && ["s", "z"].includes(k)) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "s") editor.value.save();
+      if (e.key.toLowerCase() === "z") editor.value.undo(e.shiftKey);
+    }
+  }
+  if (panel.value !== 2 && e.key === "ArrowLeft") jump(index.value - 1);
+  if (panel.value !== 2 && e.key === "ArrowRight") jump(index.value + 1);
+  if (!e.defaultPrevented && mode.value === "动态分镜" && e.code === "Space") {
+    e.preventDefault();
+    play();
+  }
+  if (!editor.value && !locked.value && (e.ctrlKey || e.metaKey) && k === "z") {
+    e.preventDefault();
+    if (mode.value === "动态分镜") undoTiming(e.shiftKey);
+    else restore(e.shiftKey);
+  }
+}
+window.addEventListener("keydown", key);
+onUnmounted(() => window.removeEventListener("keydown", key));
+</script>
+<template>
+  <ReviewWorkspace
+    v-if="review"
+    :doc="a"
+    :initial="reviewTarget"
+    :activity="activityTab"
+    @edit="review = false"
+    @locate="playNote"
+  />
+  <template v-else>
+    <main class="board" :class="{ narrow: panel >= 0 }" @click="more = ''">
+      <header>
+        <div class="row">
+          <button class="mobile" @click="$emit('nav')"><PanelLeft /></button>
+          <div class="grow">
+            <router-link :to="'/project/' + project.id"
+              >我的工作空间　/　{{ project.name }}　/　分镜</router-link
+            >
+            <div class="row">
+              <input
+                class="title"
+                v-model="a.name"
+                :readonly="locked"
+                @change="store.touch(a)"
+                :style="{ width: Math.max(6, a.name.length + 1) + 'em' }"
+              /><Version
+                @restored="resetEditing"
+                :doc="a"
+                :disabled="locked"
+              /><select
+                v-model="a.status"
+                :disabled="locked"
+                @change="store.touch(a)"
+              >
+                <option v-for="s in statuses">{{ s }}</option></select
+              ><small><Clock3 />{{ time(total) }}</small>
+            </div>
+          </div>
+          <button
+            title="撤销"
+            :disabled="locked || !undo.length"
+            @click="restore()"
+          >
+            <Undo2 />
+          </button>
+          <div class="row toggle">
+            <button :class="{ active: !review }" @click="review = false">
+              <Pencil />编辑</button
+            ><button
+              :class="{ active: review }"
+              :disabled="panel === 2"
+              @click="enterReview()"
+            >
+              <MessageCircle />审阅
+            </button>
+          </div>
+        </div>
+      </header>
+      <div class="row tools">
+        <div class="row switch">
+          <button :class="{ active: !table }" @click="table = false">
+            <LayoutGrid />分镜网格</button
+          ><button :class="{ active: table }" @click="table = true">
+            <Table2 />镜头表
+          </button>
+        </div>
+        <div class="row scale" v-if="!table">
+          <button @click="cols = Math.min(6, cols + 1)"><Minus /></button
+          ><input
+            type="range"
+            min="2"
+            max="6"
+            v-model.number="cols"
+            dir="rtl"
+          /><button @click="cols = Math.max(2, cols - 1)"><Plus /></button>
+        </div>
+        <button title="显示选项" @click="panel = 4"><Eye /></button
+        ><button
+          :disabled="locked"
+          :class="{ active: selection }"
+          @click="
+            selection = !selection;
+            chosen = [];
+          "
+        >
+          <CheckSquare />选择</button
+        ><button v-if="chosen.length" @click="remove(chosen)">
+          删除 {{ chosen.length }}</button
+        ><span class="grow" /><button
+          :disabled="locked"
+          @click="add(shots.length)"
+        >
+          <Plus />添加镜头</button
+        ><button
+          class="soft"
+          :disabled="panel === 2"
+          @click="mode = '动态分镜'"
+        >
+          <Play />动态预览</button
+        ><button title="快捷键" @click="help?.showModal()">⌘</button>
+        <dialog ref="help" class="shortcuts">
+          <h3>键盘快捷键</h3>
+          <p>空格　播放或暂停　　Esc　退出聚焦</p>
+          <p>← →　切换镜头　　Delete　删除选中项</p>
+          <p>⌘ Z　撤销　　⌘ Shift Z　重做</p>
+          <p>⌘ D　复制镜头　　⌘ A　全选镜头</p>
+          <p>⌘ S　保存当前稿 / 新图片修订</p>
+          <button class="black" @click="help?.close()">关闭</button>
+        </dialog>
+        <Transfer :doc="a" /><button title="AI 创作助手" @click="panel = 0">
+          <Bot />助手</button
+        ><button title="侧栏" @click="panel = panel < 0 ? 0 : -1">
+          <PanelRight />
+        </button>
+      </div>
+      <div v-if="panel === 2" class="notice">
+        分镜脚本编辑中 · 保存后同步到网格
+      </div>
+      <Grid
+        @review="enterReview"
+        :doc="a"
+        :table="table"
+        :cols="cols"
+        :locked="locked"
+        :icons="icons"
+        :focus="focus"
+        :receive="receive"
+        :change="change"
+        :add="add"
+        :remove="remove"
+        v-model:panel="panel"
+        v-model:chosen="chosen"
+        v-model:selection="selection"
+        v-model:more="more"
+        v-model:drag="drag"
+        v-model:editing="editing"
+      />
+    </main>
+    <aside v-if="panel >= 0" class="panel side">
+      <div class="row tabs">
+        <button
+          v-for="(t, i) in tabs"
+          :title="t"
+          :class="{ active: i === panel }"
+          :disabled="panel === 2 && (i === 1 || i === 5)"
+          @click="i === 1 || i === 5 ? enterReview('', i === 5) : (panel = i)"
+        >
+          <component
+            :is="
+              [
+                Bot,
+                MessageCircle,
+                FileText,
+                Images,
+                SlidersHorizontal,
+                Activity,
+              ][i]
+            "
+          /></button
+        ><button title="关闭侧栏" @click="panel = -1"><X /></button>
+      </div>
+      <h3>{{ tabs[panel] }}</h3>
+      <template v-if="panel === 0"
+        ><Assistant :doc="a" :chosen="chosen" @applied="resetEditing" />
+      </template>
+      <template v-if="panel === 2">
+        <div class="draft" v-for="(s, i) in draft">
+          <strong>镜头 {{ i + 1 }}</strong
+          ><label v-for="k in a.order" :class="k"
+            >{{ fields[k]
+            }}<input
+              v-if="k === 'sec'"
+              type="number"
+              v-model.number="s.sec"
+            /><textarea v-else rows="1" v-model="s[k]" />
+          </label>
+        </div>
+        <div class="row save">
+          <button @click="panel = -1">取消</button
+          ><button class="black" @click="apply">保存脚本</button>
+        </div>
+      </template>
+      <template v-if="panel === 3">
+        <button class="black" @click="focus(shot)">
+          打开画布 · 镜头 {{ index + 1 }}
+        </button>
+        <hr />
+        <Revisions
+          :shot="shot"
+          :readonly="locked"
+          :key="shot.id + ':' + shot.images.length"
+          @change="
+            save();
+            store.touch(a);
+          "
+        />
+        <hr />
+        <div class="row wrap" v-if="!locked">
+          <select v-model="linkRole">
+            <option
+              v-for="role in [
+                '参考图',
+                '角色',
+                '场景',
+                '道具',
+                '音频',
+                '视频',
+                '背景音乐',
+                '附件',
+              ]"
+            >
+              {{ role }}
+            </option>
+          </select>
+          <select @change="attachAsset">
+            <option value="">关联素材…</option>
+            <option
+              v-for="key in store.d.assets.filter(
+                (k) => !store.d.catalog[k].trash,
+              )"
+              :value="key"
+            >
+              {{ store.d.catalog[key].name }}
+            </option>
+          </select>
+        </div>
+        <div class="row" v-for="(link, i) in shot.attachments">
+          {{ link.role }} · {{ store.d.catalog[link.key]?.name }}
+          <button v-if="!locked" @click="shot.attachments.splice(i, 1)">
+            解除
+          </button>
+        </div>
+        <Library picker @pick="image($event)" />
+        <details>
+          <summary>已有镜头</summary>
+          <div class="gallery">
+            <img v-for="k in library" :src="src(k)" @click="image(k)" />
+          </div>
+        </details>
+      </template>
+      <Fields v-if="panel === 4" :doc="a" :icons="icons" />
+    </aside>
+
+    <div v-if="mode" class="focus">
+      <main>
+        <div class="row focusbar">
+          <button title="退出聚焦" @click="close"><X /></button>
+          <div class="switch row">
+            <button
+              v-for="t in ['编辑器', '动态分镜']"
+              :class="{ active: mode === t }"
+              @click="if (t !== mode && (!editor || editor.check())) mode = t;"
+            >
+              {{ t }}
+            </button>
+          </div>
+          <span />
+        </div>
+        <CanvasEditor
+          v-if="mode === '编辑器'"
+          ref="editor"
+          :key="shot.id"
+          :shot="shot"
+          @save="image($event)"
+        />
+        <div v-else class="stage">
+          <img v-if="img(shot)" :src="src(img(shot))" /><span v-else>{{
+            shot.title || "尚无画面"
+          }}</span>
+          <span
+            class="subtitle-line"
+            v-if="mode === '动态分镜' && captions && shot.sub"
+            >{{ shot.sub }}</span
+          >
+        </div>
+        <Timeline
+          v-if="mode === '动态分镜'"
+          :doc="a"
+          :playback="playback"
+          :index="index"
+          :locked="locked"
+          :total="total"
+          :jump="jump"
+          :drop="drop"
+          v-model:drag="drag"
+        />
+      </main>
+      <aside class="panel">
+        <div class="row">
+          <strong class="grow"
+            >镜头 {{ index + 1 }}　/　{{ shots.length
+            }}<small v-if="editor?.dirty">画布尚未保存</small></strong
+          ><button title="上一镜" @click="jump(index - 1)">
+            <ChevronLeft /></button
+          ><button title="下一镜" @click="jump(index + 1)">
+            <ChevronRight />
+          </button>
+        </div>
+        <div v-if="mode === '编辑器'" class="row filters">
+          <button :class="{ on: !elements }" @click="elements = false">
+            生成</button
+          ><button :class="{ on: elements }" @click="elements = true">
+            元素
+          </button>
+        </div>
+        <section class="stack" v-if="elements && mode === '编辑器'">
+          <strong>图层 · {{ editor?.layers.length }}</strong>
+          <button
+            class="row layer"
+            v-for="layer in editor?.layers"
+            :key="layer.index"
+            :class="{ active: editor?.selected === layer.index }"
+            @click="editor?.selectLayer(layer.index)"
+          >
+            {{ layer.index + 1 }}　{{ layer.label }}
+          </button>
+          <hr />
+          <strong>素材库</strong>
+          <Library picker @pick="editor?.add($event)" />
+        </section>
+        <p v-if="shot.title || shot.desc">{{ shot.title }}　{{ shot.desc }}</p>
+        <Generate
+          v-if="!elements && mode === '编辑器'"
+          :key="shot.id"
+          :shot="shot"
+          :shots="shots"
+          :ratio="editor?.ratio"
+          @use="editor?.add($event)"
+        />
+        <template v-if="mode === '动态分镜'"
+          ><p>{{ shot.voice }}　{{ shot.sub }}</p>
+          <Comments
+            :doc="a"
+            :shot="shot"
+            :key="shot.id"
+            :offset="Math.max(0, current - start(index))"
+            @locate="locate"
+            @pause="pause"
+        /></template>
+      </aside>
+    </div>
+  </template>
+</template>

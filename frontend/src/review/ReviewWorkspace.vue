@@ -1,0 +1,558 @@
+<script setup lang="ts">
+import { computed, ref, onMounted, onUnmounted, nextTick, watch } from "vue";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Maximize,
+  Minus,
+  Plus,
+  MessageCircle,
+  Pencil,
+  Activity,
+  Share2,
+  Clock3,
+  Image,
+} from "lucide-vue-next";
+import type { Doc, Shot } from "../service";
+import { fields, stamp } from "../service";
+import { src } from "../storage/media";
+import { useDiscussion, type Note } from "./useDiscussion";
+import ActorLine from "./ActorLine.vue";
+import Comments from "../Comments.vue";
+import CommentBadge from "./CommentBadge.vue";
+import ReviewAccess from "./ReviewAccess.vue";
+const {
+  doc,
+  initial = "",
+  external = false,
+  activity = false,
+} = defineProps<{
+  doc: Doc;
+  initial?: string;
+  external?: boolean;
+  activity?: boolean;
+}>();
+const emit = defineEmits<{ edit: []; locate: [shot: string, time: number] }>();
+const { feed, path, error, refresh } = useDiscussion();
+const selected = ref(initial),
+  tab = ref(activity ? "活动" : "评论"),
+  menu = ref(false),
+  cols = ref(3),
+  zoom = ref(1);
+const comments = ref<InstanceType<typeof Comments>>(),
+  root = ref<HTMLElement>(),
+  grid = ref<HTMLElement>(),
+  cue = ref<number | null>(null);
+const index = computed(() =>
+    doc.shots.findIndex((s) => s.id === selected.value),
+  ),
+  shot = computed(() => doc.shots[index.value]);
+const info = computed(() =>
+  [
+    ...new Set<keyof typeof fields>([
+      "voice",
+      "desc",
+      "size",
+      "camera",
+      "cast",
+      "sound",
+      ...doc.order,
+    ]),
+  ].filter((k) => k !== "title" && !doc.hidden.includes(k) && shot.value?.[k]),
+);
+const number = (id: string) => doc.shots.findIndex((s) => s.id === id) + 1;
+const label = (id: string) =>
+  id ? (number(id) ? "镜头 " + number(id) : "已移除镜头") : "整个分镜";
+function picture(s: Shot) {
+  const image = s.images[s.rev];
+  return external && image?.startsWith("asset:")
+    ? "/api" + path + "/image/" + s.id + "?key=" + image
+    : src(image);
+}
+let savedGrid = 0;
+function pick(id = "", note?: Note) {
+  if (!shot.value && id) savedGrid = grid.value?.scrollTop || 0;
+  if (shot.value && !id)
+    nextTick(() => {
+      if (grid.value) grid.value.scrollTop = savedGrid;
+    });
+  menu.value = false;
+  tab.value = "评论";
+  selected.value = id;
+  cue.value = note?.offset ?? null;
+  zoom.value = 1;
+  if (note) nextTick(() => comments.value?.reveal(note.id));
+}
+function eventTarget(id: string, commentId?: string) {
+  pick(
+    id,
+    feed.value?.comments.find((c) => c.id === commentId),
+  );
+}
+function move(n: number) {
+  const s = doc.shots[index.value + n];
+  if (s) pick(s.id);
+}
+function key(e: KeyboardEvent) {
+  if (e.isComposing) return;
+  if (e.key === "Escape" && shot.value && !menu.value) {
+    pick();
+    return;
+  }
+  if (
+    e.target instanceof HTMLElement &&
+    e.target.closest("input,textarea,select,[contenteditable=true]")
+  )
+    return;
+  if (e.key === "Escape") {
+    if (menu.value) menu.value = false;
+    else if (shot.value) pick();
+    return;
+  }
+  if (
+    shot.value &&
+    !menu.value &&
+    ["ArrowLeft", "ArrowRight"].includes(e.key)
+  ) {
+    e.preventDefault();
+    move(e.key === "ArrowLeft" ? -1 : 1);
+  }
+}
+function resize(n: number) {
+  if (shot.value)
+    zoom.value = Math.min(2, Math.max(0.5, zoom.value + n * 0.25));
+  else cols.value = Math.min(5, Math.max(1, cols.value - n));
+}
+async function full() {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await root.value?.requestFullscreen();
+}
+watch(
+  () => doc.shots.map((s) => s.id),
+  () => {
+    if (selected.value && !shot.value) pick();
+  },
+);
+onMounted(() => {
+  window.addEventListener("keydown", key);
+  void refresh();
+});
+onUnmounted(() => window.removeEventListener("keydown", key));
+</script>
+<template>
+  <div class="review-space" ref="root" @click="menu = false">
+    <div class="review-head row">
+      <router-link :to="external ? '/0' : '/project/' + doc.parent" class="row"
+        ><ChevronLeft />返回</router-link
+      >
+      <b class="doc-title">{{ doc.name }}</b
+      ><small>v{{ doc.version }}</small
+      ><span class="grow" />
+      <div class="row zoom">
+        <button title="缩小" @click="resize(-1)"><Minus /></button
+        >{{ shot ? zoom * 100 + "%" : cols + " 列"
+        }}<button title="放大" @click="resize(1)"><Plus /></button
+        ><button title="全屏" @click="full"><Maximize /></button>
+      </div>
+      <div class="switcher row">
+        <button v-if="!external" @click="emit('edit')"><Pencil />编辑</button
+        ><button class="chosen" @click="pick()"><MessageCircle />审阅</button>
+      </div>
+    </div>
+    <div class="review-canvas">
+      <div
+        class="review-grid"
+        ref="grid"
+        v-show="!shot"
+        :style="{ '--columns': cols }"
+      >
+        <div
+          class="review-card"
+          v-for="(s, i) in doc.shots"
+          :key="s.id"
+          :class="{ selected: s.id === doc.selected }"
+        >
+          <div class="review-picture">
+            <button
+              class="open-shot"
+              :aria-label="'审阅镜头 ' + (i + 1)"
+              @click="pick(s.id)"
+            >
+              <img v-if="picture(s)" :src="picture(s)" alt="" /><Image v-else />
+            </button>
+            <CommentBadge :id="s.id" @click.stop="pick(s.id)" />
+          </div>
+          <button class="card-title" @click="pick(s.id)">
+            <span>{{ String(i + 1).padStart(2, "0") }}</span
+            ><b class="grow">{{ s.title || "未命名镜头" }}</b
+            ><small v-if="s.sec">{{ s.sec }} 秒</small>
+          </button>
+          <p>
+            {{
+              (!doc.hidden.includes("desc") && s.desc) ||
+              (!doc.hidden.includes("voice") && s.voice) ||
+              ""
+            }}
+          </p>
+        </div>
+        <p v-if="!doc.shots.length">这份分镜还没有镜头</p>
+      </div>
+      <template v-if="shot">
+        <div class="large-view">
+          <div
+            :style="{
+              width: Math.max(1, zoom) * 100 + '%',
+              height: Math.max(1, zoom) * 100 + '%',
+            }"
+          >
+            <img
+              v-if="picture(shot)"
+              :src="picture(shot)"
+              :style="{ width: Math.min(1, zoom) * 100 + '%' }"
+              alt="当前镜头"
+            /><small v-else>暂无画面</small>
+          </div>
+        </div>
+        <button class="close-shot" title="返回全部分镜 (Esc)" @click="pick()">
+          <X />
+        </button>
+        <button
+          v-if="cue != null && !external"
+          class="time-link"
+          @click="emit('locate', shot.id, cue)"
+        >
+          <Clock3 />在动态分镜查看 +{{ stamp(cue) }}
+        </button>
+      </template>
+    </div>
+    <aside class="review-side">
+      <div v-if="shot" class="row navigator">
+        <button title="上一镜" :disabled="index <= 0" @click="move(-1)">
+          <ChevronLeft />
+        </button>
+        <button class="grow" :aria-expanded="menu" @click.stop="menu = !menu">
+          镜头 {{ index + 1 }} / {{ doc.shots.length }}<ChevronDown />
+        </button>
+        <button
+          title="下一镜"
+          :disabled="index >= doc.shots.length - 1"
+          @click="move(1)"
+        >
+          <ChevronRight />
+        </button>
+        <div class="shot-options" v-if="menu">
+          <button @click="pick()">全部分镜</button
+          ><button
+            v-for="(s, i) in doc.shots"
+            :class="{ active: s === shot }"
+            @click="pick(s.id)"
+          >
+            镜头 {{ i + 1 }} <span>{{ s.title }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-else class="row review-tabs">
+        <button
+          v-for="(name, i) in ['分享设置', '活动', '评论']"
+          class="grow"
+          :class="{ current: tab === name }"
+          @click="tab = name"
+        >
+          <component :is="[Share2, Activity, MessageCircle][i]" />{{ name }}
+        </button>
+      </div>
+      <ReviewAccess v-if="tab === '分享设置'" />
+      <div class="events" v-if="tab === '活动'">
+        <h3>分镜活动</h3>
+        <button
+          v-for="e in feed?.events"
+          :key="e.id"
+          :disabled="!!e.shotId && !number(e.shotId)"
+          @click="eventTarget(e.shotId, e.commentId)"
+        >
+          <ActorLine :actor="e" /><span
+            >{{ e.action }} · {{ e.shotId ? label(e.shotId) : doc.name }}</span
+          >
+        </button>
+        <p v-if="!feed?.events.length">暂无活动</p>
+      </div>
+      <Comments
+        v-show="tab === '评论'"
+        ref="comments"
+        :doc="doc"
+        :shot="shot"
+        @jump="(c: Note) => pick(c.shotId, c)"
+      >
+        <div class="shot-copy" v-if="shot">
+          <h2>{{ shot.title || label(shot.id) }}</h2>
+          <div v-for="k in info" :key="k">
+            <small>{{ fields[k] }}</small
+            >{{ shot[k] }}{{ k === "sec" ? " 秒" : "" }}
+          </div>
+        </div>
+      </Comments>
+      <small v-if="error && tab !== '评论'">{{ error }}</small>
+    </aside>
+  </div>
+</template>
+<style scoped>
+.review-space {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(384px, 33vw, 620px);
+  grid-template-rows: 62px minmax(0, 1fr);
+  color: #252723;
+  background: #f5f5f1;
+}
+.review-head {
+  grid-column: 1/-1;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  padding: 0 22px;
+  gap: 16px;
+  min-width: 0;
+}
+.doc-title {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-head a {
+  color: #636560;
+  border-right: 1px solid var(--line);
+  padding-right: 16px;
+  flex: none;
+}
+.switcher {
+  background: #efefec;
+  border-radius: 9px;
+  padding: 3px;
+}
+.chosen,
+.close-shot,
+.time-link {
+  background: white;
+  box-shadow: 0 1px 5px #0002;
+}
+.zoom {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.review-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.review-grid {
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  align-content: start;
+  gap: 20px 16px;
+  padding: 26px;
+}
+.review-card {
+  min-width: 0;
+  background: white;
+  border: 1px solid #e6e6e0;
+  padding: 8px;
+  border-radius: 11px;
+  box-shadow: 0 1px 2px #28291308;
+}
+.review-card.selected {
+  border-color: #8598c3;
+}
+.review-card:hover {
+  box-shadow: 0 3px 16px #262a3612;
+}
+.review-picture,
+.open-shot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #ecece8;
+  border-radius: 6px;
+  padding: 0;
+  overflow: hidden;
+}
+.open-shot img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.card-title {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px 4px 5px;
+}
+.card-title span {
+  color: #868780;
+  font-variant-numeric: tabular-nums;
+}
+.card-title b,
+.shot-options span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-card p {
+  margin: 3px 4px 7px;
+  color: #6c6d66;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.large-view {
+  height: 100%;
+  overflow: auto;
+  padding: 3% 3% 4%;
+}
+.large-view > div {
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.large-view img {
+  height: 100%;
+  object-fit: contain;
+}
+.close-shot,
+.time-link {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+  padding: 9px;
+}
+.time-link {
+  top: auto;
+  bottom: 18px;
+}
+.review-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  border-right: 0;
+}
+.review-tabs,
+.navigator {
+  flex: none;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  height: 56px;
+  position: relative;
+}
+.review-tabs button {
+  height: 100%;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: #777872;
+}
+.review-tabs .current {
+  border-color: #222;
+  color: #222;
+  font-weight: 600;
+}
+.shot-options {
+  position: absolute;
+  top: 48px;
+  left: 12%;
+  right: 12%;
+  max-height: 48vh;
+  overflow: auto;
+  padding: 6px;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 5px 28px #17170f24;
+  z-index: 5;
+}
+.shot-options button {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 38px;
+}
+.shot-options span {
+  color: var(--gray);
+}
+.shot-copy {
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 16px;
+  font-size: 14px;
+}
+.shot-copy > div {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  padding: 5px 0;
+  white-space: pre-wrap;
+}
+.shot-copy small {
+  align-self: start;
+}
+.shot-copy h2 {
+  font-size: 19px;
+  margin: 20px 0 12px;
+}
+.events {
+  overflow: auto;
+  padding: 0 20px;
+}
+.events button {
+  width: 100%;
+  display: block;
+  text-align: left;
+  white-space: normal;
+  padding: 14px 5px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.events button > span {
+  display: block;
+  margin: 8px 0 0 40px;
+}
+@media (max-width: 950px) {
+  .review-grid {
+    grid-template-columns: repeat(min(2, var(--columns)), minmax(0, 1fr));
+    padding: 12px;
+  }
+}
+@media (max-width: 740px) {
+  .review-space {
+    grid-template-columns: 1fr;
+    grid-template-rows: 48px 30vh minmax(0, 1fr);
+  }
+  .review-head {
+    gap: 7px;
+    padding: 5px;
+  }
+  .zoom,
+  .review-head small,
+  .review-head svg {
+    display: none;
+  }
+  .review-head a {
+    padding-right: 6px;
+  }
+  .review-grid {
+    gap: 8px;
+  }
+  .close-shot {
+    top: 6px;
+    left: 6px;
+  }
+  .review-tabs,
+  .navigator {
+    height: 42px;
+  }
+}
+</style>

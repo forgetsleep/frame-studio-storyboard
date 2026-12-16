@@ -1,0 +1,153 @@
+package com.videoworkflow.service;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.*;
+import com.videoworkflow.dto.FrameState;
+import com.videoworkflow.entity.*;
+import com.videoworkflow.repository.*;
+import java.util.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import static org.springframework.http.HttpStatus.*;
+
+@Service
+@Transactional
+public class FrameVersionService {
+  private final FrameService frames;
+  private final FrameAssetService assets;
+  private final FrameVersionRepository history;
+  private final ObjectMapper json;
+
+  public FrameVersionService(FrameService frames,FrameAssetService assets,
+      FrameVersionRepository history,ObjectMapper json) {
+    this.frames = frames;
+    this.assets = assets;
+    this.history = history;
+    this.json = json;
+  }
+
+  public record Command(String workspaceId, Long revision, String note, Integer restore) {}
+  public record Result(long revision,ObjectNode data) {}
+
+  private ObjectNode parse(FrameVersion row) {
+    try { return (ObjectNode)json.readTree(row.snapshot); }
+    catch (java.io.IOException e) { throw new IllegalStateException(e); }
+  }
+
+  private ObjectNode doc(FrameState state,String id) {
+    return state.docs().stream().filter(d -> d.path("id").asText().equals(id))
+        .findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND,"文档不存在"));
+  }
+
+  public List<ObjectNode> list(String id) {
+    var space = frames.current();
+    return history.findByWorkspaceAndDocIdOrderByVersionNoDesc(space,id)
+        .stream().map(this::parse).toList();
+  }
+
+  private void snapshot(FrameWorkspace space,ObjectNode doc,String note) { snapshot(space,doc,note,false); }
+  private void snapshot(FrameWorkspace space,ObjectNode doc,String note,boolean imported) {
+    var row = new FrameVersion();
+    row.workspace = space;
+    row.docId = doc.path("id").asText();
+    row.versionNo = doc.path("version").asInt(1);
+    var value = json.createObjectNode().put("note",note).put("at",System.currentTimeMillis())
+        .put("authorId",frames.actorId());
+    var copy=doc.deepCopy();
+    if(!imported) {
+      copy.putArray("comments");
+      copy.path("shots").forEach(s->((ObjectNode)s).putArray("comments"));
+    }
+    value.set("data",copy);
+    row.snapshot = value.toString();
+    history.save(row);
+  }
+
+  public record ImportDraft(@jakarta.validation.Valid FrameState state,List<ObjectNode> history) {}
+
+  public Map<String,Long> importDraft(ImportDraft input) {
+    var existing = frames.read();
+    var space = frames.current();
+    for (var snapshot : input.history()) {
+      if (!(snapshot.get("data") instanceof ObjectNode data))
+        throw new ResponseStatusException(BAD_REQUEST,"历史数据格式不正确");
+      String id = data.path("id").asText();
+      var draft = doc(input.state(),id);
+      if (existing.docs().stream().anyMatch(item -> item.path("id").asText().equals(id))
+          || data.path("version").asInt() < 1
+          || data.path("version").asInt()>=draft.path("version").asInt()
+          || !data.path("parent").equals(draft.path("parent"))
+          || !data.path("type").equals(draft.path("type"))
+          || !data.path("shots").isArray())
+        throw new ResponseStatusException(BAD_REQUEST,"只能为导入的新文档附带历史");
+      assets.validate(data,space,true);
+      snapshot(space,data,snapshot.path("note").asText(),true);
+    }
+    return Map.of("revision",frames.save(input.state()));
+  }
+
+  public Result commit(String id,Command input) {
+    var space = frames.current();
+    if (!space.id.equals(input.workspaceId())) throw new ResponseStatusException(FORBIDDEN,"空间不匹配");
+    if (!Objects.equals(space.revision,input.revision())) throw new ResponseStatusException(CONFLICT,"版本冲突，请刷新");
+    var state = frames.read();
+    var current = doc(state,id);
+    int next = current.path("version").asInt(1)+1;
+    snapshot(space,current,input.restore()==null ? input.note() : "恢复前自动保存");
+    if (input.restore()!=null) {
+      var chosen = list(id).stream().filter(v -> v.path("data").path("version").asInt()==input.restore())
+          .findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND,"历史版本不存在"));
+      var restored = (ObjectNode)chosen.get("data");
+      assets.validate(restored,space,true);
+      for (var shot : restored.path("shots")) {
+        for (var image : shot.path("images")) {
+          for (String field : List.of("scenes","sources")) {
+            var links = state.preferences().path(field).path(image.asText());
+            assets.validate(links,space,true);
+          }
+        }
+      }
+      // 恢复稿和恢复前稿分别保留各自的修订序列，不把将来的修订写回旧快照。
+      restored.set("parent",current.get("parent"));
+      restored.put("status","草稿").put("version",next++);
+      state.docs().set(state.docs().indexOf(current),restored);
+      current = restored;
+      snapshot(space,current,"恢复自 v"+input.restore());
+    }
+    current.put("version",next);
+    frames.versionEvent(space,id,input.restore()!=null);
+    long revision=frames.saveVersion(state);
+    return new Result(revision,doc(frames.read(),id));
+  }
+
+  public List<String> references(String id) {
+    var state = frames.read();
+    String key = "asset:"+id;
+    if (!state.preferences().path("catalog").has(key))
+      throw new ResponseStatusException(NOT_FOUND,"素材不存在");
+    var names = new HashMap<String,String>();
+    for (var project : state.projects()) names.put(project.path("id").asText(),project.path("name").asText());
+    List<String> result = new ArrayList<>();
+    for (var d : state.docs()) describe(d,key,"",names,result,state.preferences());
+    for (var row : history.findByWorkspace(frames.current()))
+      describe(parse(row).path("data"),key,"历史 v"+row.versionNo+" · ",names,result,state.preferences());
+    return result;
+  }
+
+  private void describe(JsonNode doc,String key,String prefix,Map<String,String> names,
+      List<String> result,ObjectNode preferences) {
+    String title = prefix+names.getOrDefault(doc.path("parent").asText(),"已移除项目")
+        +" / "+doc.path("name").asText();
+    String marker = "\""+key+"\"";
+    if (doc.path("tracks").toString().contains(marker)) result.add(title+" · 音轨");
+    int number = 0;
+    for (var shot : doc.path("shots")) {
+      number++;
+      boolean used = shot.toString().contains(marker);
+      for (var image : shot.path("images"))
+        used |= preferences.path("sources").path(image.asText()).toString().contains(marker);
+      if (used) result.add(title+" · 镜头 "+number);
+    }
+  }
+}

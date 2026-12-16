@@ -1,0 +1,102 @@
+package com.videoworkflow;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.file.*;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class FrameIntegrationTest {
+  private final PersistenceIntegrationTest server = new PersistenceIntegrationTest();
+  private static final String URL = "/api/frame/workspace";
+
+  private JsonNode register(String username) throws Exception {
+    return server.call(post("/api/auth/register"), Map.of("username",username,
+        "displayName","作者","password","test-only-password"),201);
+  }
+
+  private ObjectNode read() throws Exception {
+    return (ObjectNode) server.call(get(URL), null, 200);
+  }
+
+  @Test
+  void personalTreeSurvivesRestart(@TempDir Path root) throws Exception {
+    // 从交付的空库基线建库，再由 Hibernate 逐表校验，不依赖自动补表。
+    String url = "jdbc:h2:file:" + root.resolve("database") + ";MODE=MySQL";
+    try (var db = java.sql.DriverManager.getConnection(url,"sa","");
+         var statement = db.createStatement()) {
+      String schema = Files.readString(Path.of("../database/migrations/V1__H2.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V2__frame_media.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V3__reviews.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V4__teams.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V5__inviter.sql"));
+      for (String query : schema.split(";"))
+        if (!query.isBlank()) statement.execute(query);
+    }
+    try (var context = server.open(root,"validate")) {
+      server.mvc.perform(get(URL)).andExpect(status().isUnauthorized());
+      assertTrue(server.call(get("/api/auth/setup"),null,200).get("needsSetup").asBoolean());
+      assertEquals("MANAGER", register("author").get("role").asText());
+      server.mvc.perform(put(URL).session(server.session)).andExpect(status().isForbidden());
+      server.call(put("/api/auth/profile"),Map.of("displayName","导演"),200);
+      assertEquals("导演",server.call(get("/api/auth/me"),null,200).get("displayName").asText());
+      var state = read();
+      state.set("projects",server.json.readTree("""
+          [{"id":"sub","parent":"root","name":"子项"},{"id":"root","parent":"","name":"短片"}]
+          """));
+      state.set("docs",server.json.readTree("""
+          [{"id":"s","parent":"sub","name":"脚本","type":"脚本","shots":[],"body":"序章"},
+          {"id":"b","parent":"sub","name":"分镜","type":"分镜","shots":[
+            {"id":"x","sec":2,"images":["ref"],"comments":["保留"]},{"id":"y","sec":3}]}]
+          """));
+      server.call(put(URL),state,200);
+      server.call(put(URL),state,409);
+      state = read();
+      assertEquals(2,state.get("projects").size());
+      var parent = (ObjectNode) state.at("/projects/1");
+      parent.put("parent","sub");
+      server.call(put(URL),state,400);
+      assertEquals("",read().at("/projects/1/parent").asText());
+      parent.put("parent","").put("favorite",true);
+      var shots = ((ObjectNode) state.at("/docs/1")).withArray("shots");
+      shots.add(shots.remove(0));
+      server.call(put(URL),state,200);
+      server.call(put("/api/auth/password"),Map.of("currentPassword","test-only-password",
+          "password","second-test-password"),200);
+      server.session = null;
+      assertEquals("MEMBER", register("other").get("role").asText());
+      assertTrue(read().get("projects").isEmpty());
+      server.call(put(URL),state,403);
+      server.call(post("/api/auth/logout"),null,200);
+    }
+    try (var context = server.open(root,"validate")) {
+      server.call(post("/api/auth/login"),Map.of("username","author","password","second-test-password"),200);
+      var state = read();
+      assertTrue(state.at("/projects/1/favorite").asBoolean());
+      assertEquals("序章",state.at("/docs/0/body").asText());
+      assertEquals("x",state.at("/docs/1/shots/1/id").asText());
+      assertEquals("ref",state.at("/docs/1/shots/1/images/0").asText());
+      assertEquals("保留",state.at("/docs/1/shots/1/comments/0").asText());
+      var sub = (ObjectNode) state.at("/projects/0");
+      sub.put("name","新名称").put("parent","").put("archived",true);
+      server.call(put(URL),state,200);
+      state = read();
+      assertEquals("新名称",state.at("/projects/0/name").asText());
+      assertEquals("",state.at("/projects/0/parent").asText());
+      assertTrue(state.at("/projects/0/archived").asBoolean());
+      ((ObjectNode) state.at("/projects/0")).put("archived",false);
+      server.call(put(URL),state,200);
+      state = read();
+      assertFalse(state.at("/projects/0/archived").asBoolean());
+      state.putArray("projects");
+      state.putArray("docs");
+      server.call(put(URL),state,200);
+      assertTrue(read().get("docs").isEmpty());
+    }
+  }
+}

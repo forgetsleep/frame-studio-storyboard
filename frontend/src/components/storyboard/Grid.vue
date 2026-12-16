@@ -1,0 +1,208 @@
+<script setup lang="ts">
+import { computed, ref, type Component } from "vue";
+import {
+  ImagePlus,
+  Ellipsis,
+  MessageCircle,
+  Maximize,
+  Copy,
+  Plus,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  Unlock,
+} from "lucide-vue-next";
+import { useDiscussion } from "../../review/useDiscussion";
+const { counts } = useDiscussion();
+import CommentBadge from "../../review/CommentBadge.vue";
+const emit = defineEmits<{ review: [id: string] }>();
+import { fields, type Shot, type Doc } from "../../service";
+import { src } from "../../storage/media";
+import { useStudio } from "../../store";
+const { doc: a } = defineProps<{
+  doc: Doc;
+  table: boolean;
+  cols: number;
+  locked: boolean;
+  icons: Record<string, Component>;
+  focus: (s: Shot) => void;
+  receive: (e: DragEvent, i: number) => void;
+  change: (s: Shot, k: keyof typeof fields, v: string) => void;
+  add: (i: number, s?: Shot) => void;
+  remove: (ids: string[]) => void;
+}>();
+const panel = defineModel<number>("panel", { required: true });
+const chosen = defineModel<string[]>("chosen", { required: true });
+const selection = defineModel<boolean>("selection", { required: true });
+const more = defineModel<string>("more", { required: true });
+const drag = defineModel<string>("drag", { required: true });
+const editing = defineModel<string>("editing", { required: true });
+const store = useStudio(),
+  over = ref(-1),
+  shots = computed(() => a.shots);
+const keys = computed(() => a.order.filter((k) => !a.hidden.includes(k)));
+const img = (s: Shot) => s.images[s.rev];
+</script>
+<template>
+  <div class="canvas">
+    <section
+      :inert="panel === 2"
+      :class="table ? 'sheet' : 'frames'"
+      :style="{ '--cols': String(Math.max(1, cols - (panel >= 0 ? 1 : 0))) }"
+    >
+      <div v-if="table" class="heads">
+        <b>镜号</b><b>画面</b><b v-for="k in keys">{{ fields[k] }}</b>
+      </div>
+      <article
+        v-for="(s, i) in shots"
+        :key="s.id"
+        class="frame"
+        :class="{
+          selected: s.id === a.selected || chosen.includes(s.id),
+          over: over === i,
+        }"
+        @contextmenu.prevent="
+          a.selected = s.id;
+          more = s.id;
+        "
+        @click="a.selected = s.id"
+        :draggable="!locked"
+        @dragstart="drag = s.id"
+        @dragend="
+          drag = '';
+          over = -1;
+        "
+        @dragover.prevent="over = i"
+        @dragleave="over = -1"
+        @drop.prevent="
+          over = -1;
+          receive($event, i);
+        "
+      >
+        <span v-if="table">{{ i + 1 }}</span>
+        <div class="pic" @dblclick="focus(s)">
+          <img v-if="img(s)" :src="src(img(s))" draggable="false" /><button
+            v-else
+            @click="
+              a.selected = s.id;
+              panel = 3;
+            "
+          >
+            <ImagePlus />添加画面
+          </button>
+          <CommentBadge :id="s.id" @click.stop="emit('review', s.id)" />
+          <div :class="['hover', { show: selection || more === s.id }]">
+            <input
+              v-if="!locked"
+              type="checkbox"
+              v-model="chosen"
+              :value="s.id"
+              @click="selection = true"
+            /><button
+              @click.stop="
+                a.selected = s.id;
+                more = more === s.id ? '' : s.id;
+              "
+            >
+              <Ellipsis /></button
+            ><button
+              v-show="!counts.get(s.id)"
+              title="进入镜头审阅"
+              @click.stop="emit('review', s.id)"
+            >
+              <MessageCircle />
+            </button>
+          </div>
+          <div v-if="more === s.id" class="popup">
+            <button @click="focus(s)"><Maximize />聚焦</button
+            ><template v-if="!locked"
+              ><button
+                @click.stop="
+                  add(i + 1, s);
+                  more = '';
+                "
+              >
+                <Copy />复制</button
+              ><button
+                @click.stop="
+                  add(i + 1);
+                  more = '';
+                "
+              >
+                <Plus />插入</button
+              ><button
+                @click.stop="
+                  remove([s.id]);
+                  more = '';
+                "
+              >
+                <Trash2 />删除
+              </button></template
+            >
+          </div>
+        </div>
+        <div v-if="!table" class="row revision">
+          <button :disabled="locked" @click="panel = 3">
+            <ImagePlus />图像</button
+          ><button
+            :disabled="locked || s.locked || !s.rev"
+            @click="
+              s.rev--;
+              store.touch(a);
+            "
+          >
+            <ChevronLeft /></button
+          >{{ s.images.length ? s.rev + 1 : 0 }} / {{ s.images.length
+          }}<button
+            :disabled="locked || s.locked || s.rev >= s.images.length - 1"
+            @click="
+              s.rev++;
+              store.touch(a);
+            "
+          >
+            <ChevronRight /></button
+          ><button
+            :disabled="locked"
+            @click="
+              s.locked = !s.locked;
+              store.touch(a);
+            "
+          >
+            <Lock v-if="s.locked" /><Unlock v-else />
+          </button>
+        </div>
+        <div class="data" @focusout="editing = ''">
+          <label v-for="k in keys" :key="k" :title="fields[k]"
+            ><template v-if="!table"
+              ><span v-if="k === 'title'">{{ i + 1 }}.</span
+              ><component v-else :is="icons[k]"
+            /></template>
+            <input
+              v-if="k === 'sec'"
+              aria-label="时长"
+              type="number"
+              min=".1"
+              step=".1"
+              :readonly="locked"
+              :value="s.sec"
+              @change="change(s, k, ($event.target as HTMLInputElement).value)"
+            />
+            <textarea
+              v-else
+              rows="1"
+              :aria-label="fields[k]"
+              :placeholder="fields[k]"
+              :class="k"
+              :readonly="locked"
+              :value="s[k]"
+              @input="
+                change(s, k, ($event.target as HTMLTextAreaElement).value)
+              "
+            /><span v-if="k === 'sec'">秒</span></label
+          >
+        </div>
+      </article>
+    </section>
+  </div>
+</template>

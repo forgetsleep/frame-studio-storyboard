@@ -1,0 +1,305 @@
+<script setup lang="ts">
+import { watch, ref, onUnmounted } from "vue";
+import { Music, Mic, Trash2 } from "lucide-vue-next";
+import { useStudio } from "../../store";
+import { type Doc, type Track, id } from "../../service";
+import { content } from "../../api/assets";
+import { read, notify } from "../../storage/media";
+const { doc, current, playing, total, locked } = defineProps<{
+  doc: Doc;
+  current: number;
+  playing: boolean;
+  total: number;
+  locked: boolean;
+}>();
+const emit = defineEmits<{ pause: [] }>();
+const store = useStudio(),
+  busy = ref(false),
+  open = ref("");
+const players = new Map<string, HTMLAudioElement>();
+let disposed = false;
+async function attach(t: Track) {
+  try {
+    const blob = t.key.startsWith("asset:") ? null : await read(t.key);
+    if (disposed || !doc.tracks.some((a) => a.id === t.id)) return;
+    const audio = new Audio();
+    audio.preload = "metadata";
+    audio.onerror = () => notify("音频读取失败，请检查登录或素材文件");
+    audio.src = blob ? URL.createObjectURL(blob) : content(t.key);
+    players.set(t.id, audio);
+    sync();
+  } catch {
+    notify("音频无法读取，请恢复备份");
+  }
+}
+async function add(e: Event, kind: string) {
+  const input = e.target as HTMLInputElement,
+    f = input.files?.[0];
+  if (!f) return;
+  input.value = "";
+  emit("pause");
+  busy.value = true;
+  try {
+    const buffer = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(
+      await f.arrayBuffer(),
+    );
+    const samples = buffer.getChannelData(0);
+    const peaks = Array.from({ length: 320 }, (_, i) => {
+      let peak = 0;
+      for (
+        let j = Math.floor((i * samples.length) / 320);
+        j < ((i + 1) * samples.length) / 320;
+        j++
+      )
+        peak = Math.max(peak, Math.abs(samples[j]));
+      return Math.round(peak * 100);
+    });
+    const key = await store.upload(f);
+    if (!key || disposed) return;
+    const t = {
+      id: id(),
+      key,
+      kind,
+      name: f.name,
+      start: 0,
+      trim: 0,
+      end: buffer.duration,
+      duration: buffer.duration,
+      volume: 80,
+      mute: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      peaks,
+    };
+    (doc.tracks ??= []).push(t);
+    open.value = t.id;
+    store.touch(doc, "添加" + kind);
+  } catch {
+    notify("无法解码音频，请尝试 MP3 或 WAV");
+  } finally {
+    busy.value = false;
+  }
+}
+// 播放头是唯一时钟。跳转、循环和恢复播放时对齐媒体时间。
+function sync() {
+  for (const t of doc.tracks || []) {
+    const audio = players.get(t.id);
+    if (!audio) continue;
+    const offset = current - t.start,
+      remaining = t.end - t.trim - offset;
+    if (!playing || offset < 0 || remaining <= 0) {
+      if (!audio.paused) audio.pause();
+      if (offset >= 0 && remaining > 0 && audio.readyState)
+        audio.currentTime = t.trim + offset;
+      continue;
+    }
+    const position = t.trim + offset;
+    if (audio.paused || Math.abs(audio.currentTime - position) > 0.09)
+      audio.currentTime = position;
+    audio.volume = t.mute
+      ? 0
+      : (t.volume / 100) *
+        Math.min(
+          1,
+          t.fadeIn ? offset / t.fadeIn : 1,
+          t.fadeOut ? remaining / t.fadeOut : 1,
+        );
+    if (audio.paused)
+      audio.play().catch((e) => {
+        if (e.name !== "AbortError") {
+          emit("pause");
+          notify("浏览器未能播放音频");
+        }
+      });
+  }
+}
+watch(() => [current, playing], sync);
+watch(
+  () => doc.tracks,
+  () => {
+    for (const id of players.keys())
+      if (!doc.tracks.some((t) => t.id === id)) release(id);
+    for (const t of doc.tracks) if (!players.has(t.id)) void attach(t);
+    sync();
+  },
+  { deep: true },
+);
+for (const track of doc.tracks || []) attach(track);
+function release(id: string) {
+  const a = players.get(id);
+  if (a) {
+    a.pause();
+    if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
+    a.removeAttribute("src");
+    a.load();
+    players.delete(id);
+  }
+}
+function remove(t: Track) {
+  if (!confirm("移除此音轨？素材仍保留。")) return;
+  release(t.id);
+  doc.tracks = doc.tracks.filter((a) => a.id !== t.id);
+  store.touch(doc);
+}
+onUnmounted(() => {
+  disposed = true;
+  players.forEach((_, k) => release(k));
+});
+const params = {
+  start: "起始位置",
+  trim: "裁入",
+  end: "裁出",
+  volume: "音量 %",
+  fadeIn: "淡入",
+  fadeOut: "淡出",
+};
+function set(t: Track, k: keyof typeof params, e: Event) {
+  const el = e.target as HTMLInputElement;
+  const max =
+    k === "volume"
+      ? 100
+      : k === "trim"
+        ? t.end - 0.01
+        : k === "start"
+          ? Math.max(0, total - 0.05)
+          : t.duration;
+  t[k] = Math.min(
+    max,
+    Math.max(k === "end" ? t.trim + 0.01 : 0, Number(el.value) || 0),
+  );
+  el.value = String(t[k]);
+  store.touch(doc);
+}
+</script>
+<template>
+  <section class="mixer">
+    <div class="row" v-if="!locked">
+      <label v-for="(kind, i) in ['背景音乐', '配音']" class="upload row soft"
+        ><Mic v-if="i" /><Music v-else />{{ kind
+        }}<input
+          type="file"
+          :disabled="busy"
+          accept="audio/*,.mp3,.wav"
+          @change="add($event, kind)"
+      /></label>
+      <small>{{ busy ? "解析波形…" : "点击波形调整音轨 · 单位秒" }}</small>
+    </div>
+    <div v-for="(t, index) in doc.tracks" :key="t.id">
+      <div class="laneAudio">
+        <button
+          class="wave"
+          :title="t.name"
+          :class="{ voice: t.kind === '配音' }"
+          :style="{
+            marginLeft: (t.start / total) * 100 + '%',
+            width: ((t.end - t.trim) / total) * 100 + '%',
+            opacity: t.mute ? 0.4 : 1,
+          }"
+          @click="open = open === t.id ? '' : t.id"
+        >
+          <svg
+            :viewBox="
+              [
+                (t.trim / t.duration) * 320,
+                0,
+                ((t.end - t.trim) / t.duration) * 320,
+                100,
+              ].join(' ')
+            "
+            preserveAspectRatio="none"
+          >
+            <path
+              v-for="(v, i) in t.peaks"
+              :d="'M' + i + ' ' + (50 - v / 2) + 'v' + Math.max(v, 1)"
+              stroke="currentColor"
+            /></svg
+          ><span>{{ t.kind }} · {{ t.name }}</span></button
+        ><i :style="{ left: (current / total) * 100 + '%' }" />
+      </div>
+      <div v-if="open === t.id && !locked" class="row wrap params">
+        <label v-for="(name, k) in params"
+          >{{ name
+          }}<input
+            type="number"
+            :step="k === 'volume' ? 1 : 0.1"
+            :value="+t[k].toFixed(2)"
+            @focus="emit('pause')"
+            @change="set(t, k, $event)"
+        /></label>
+        <button
+          :disabled="!index"
+          @click="
+            doc.tracks.splice(index - 1, 0, ...doc.tracks.splice(index, 1))
+          "
+        >
+          上移
+        </button>
+        <button @click="t.mute = !t.mute">
+          {{ t.mute ? "取消静音" : "静音" }}</button
+        ><button title="移除音轨" @click="remove(t)"><Trash2 /></button>
+      </div>
+    </div>
+  </section>
+</template>
+<style scoped>
+.mixer {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.mixer .upload {
+  margin: 0;
+  padding: 5px 9px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.laneAudio {
+  background: #f7f7f4;
+  height: 36px;
+  position: relative;
+  overflow: hidden;
+  margin-top: 4px;
+}
+.wave {
+  position: relative;
+  background: #dcebea;
+  color: #3b827e;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  min-width: 16px;
+}
+.voice {
+  background: #e8e5fa;
+  color: #7369ab;
+}
+.wave svg {
+  width: 100%;
+  height: 100%;
+  opacity: 0.7;
+}
+.wave span {
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  font-size: 10px;
+  background: #ffffffb3;
+  padding: 0 3px;
+}
+.laneAudio i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 2px;
+  background: black;
+  pointer-events: none;
+}
+.params {
+  padding: 6px;
+}
+.params input {
+  display: block;
+  width: 66px;
+  border: 1px solid var(--line);
+  padding: 5px;
+}
+</style>

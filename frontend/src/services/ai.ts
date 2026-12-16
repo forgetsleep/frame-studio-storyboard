@@ -1,0 +1,134 @@
+import { reactive } from "vue";
+export const providers = [
+  "本地演示 · 规则模板",
+  "Ollama",
+  "Gemini 代理",
+  "OpenAI Compatible 代理",
+];
+export const calls = reactive<{ model: string; at: string; status: string }[]>(
+  [],
+);
+export const options = reactive({
+  provider: 0,
+  model: "qwen3:4b",
+  temperature: 0.6,
+  timeout: 90,
+  retries: 0,
+});
+// 仅请求本机 Ollama 或部署者提供的同源代理。调用记录不包含正文、鉴权头或密钥。
+export async function request<T>(
+  path: string,
+  payload: unknown,
+  model: string,
+  signal: AbortSignal,
+  parse: (v: unknown) => T,
+  ollama = false,
+) {
+  const entry = reactive({
+    model,
+    at: new Date().toLocaleTimeString(),
+    status: "请求中",
+  });
+  calls.unshift(entry);
+  if (calls.length > 40) calls.pop();
+  for (let n = 0; ; n++) {
+    const timeout = AbortSignal.timeout(
+      Math.max(1, Math.min(600, options.timeout || 90)) * 1000,
+    );
+    try {
+      const combined = AbortSignal.any([signal, timeout]);
+      const result = await fetch(
+        ollama ? "http://127.0.0.1:11434/api/generate" : "/api/ai/" + path,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: combined,
+          body: JSON.stringify(
+            ollama
+              ? {
+                  model,
+                  stream: false,
+                  think: false,
+                  format: "json",
+                  prompt: JSON.stringify(payload),
+                  options: { temperature: options.temperature },
+                }
+              : {
+                  model,
+                  payload,
+                  temperature: options.temperature,
+                  provider: path.startsWith("images/")
+                    ? "image"
+                    : providers[options.provider],
+                },
+          ),
+        },
+      );
+      if (!result.ok) throw Error("服务返回 " + result.status);
+      const data = await result.json();
+      const output =
+        !ollama && typeof data.jobId === "string"
+          ? await waitForJob(data.jobId, combined)
+          : data;
+      const value = parse(ollama ? JSON.parse(output.response) : output);
+      entry.status = "已通过校验";
+      return value;
+    } catch (e) {
+      entry.status = signal.aborted
+        ? "已取消"
+        : timeout.aborted
+          ? "请求超时"
+          : e instanceof Error && e.message.startsWith("服务")
+            ? e.message
+            : "服务不可用或结果格式错误，请检查模型、跨域与代理";
+      if (signal.aborted || n >= Math.min(2, Math.max(0, options.retries || 0)))
+        throw Error(entry.status);
+      entry.status = "重试中";
+    }
+  }
+}
+
+export async function listProviders(signal: AbortSignal) {
+  const response = await fetch("/api/ai/providers", {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+  });
+  if (!response.ok) throw Error("无法读取模型");
+  const data = await response.json();
+  if (
+    !Array.isArray(data.providers) ||
+    !data.providers.every(
+      (p: { name: string; kind: string }) =>
+        typeof p.name === "string" && ["image", "text"].includes(p.kind),
+    )
+  )
+    throw Error("模型清单无效");
+  return data.providers as {
+    name: string;
+    kind: "image" | "text";
+    references?: boolean;
+  }[];
+}
+async function waitForJob(jobId: string, signal: AbortSignal) {
+  const path = "/api/ai/jobs/" + encodeURIComponent(jobId);
+  const cancel = () => {
+    fetch(path + "/cancel", {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    while (!signal.aborted) {
+      const r = await fetch(path, { signal });
+      if (!r.ok) throw Error("服务返回 " + r.status);
+      const job = await r.json();
+      if (job.status === "completed") return job.result;
+      if (!["queued", "running"].includes(job.status))
+        throw Error("服务任务失败");
+      await new Promise((ok) => setTimeout(ok, 700));
+    }
+    throw Error("已取消");
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}

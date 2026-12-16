@@ -1,0 +1,7 @@
+{
+  "workspaceId": "replace-with-current-workspace-id",
+  "revision": 0,
+  "projects": [{"id":"sample","name":"测试短片","parent":"","brief":"","archived":false,"favorite":false,"time":0}],
+  "docs": [],
+  "preferences": {}
+}

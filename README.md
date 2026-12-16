@@ -1,0 +1,31 @@
+# 绘镜 Storyboard · 4D-1R
+
+## 协作开发
+
+首次克隆后安装 Java 17+、Maven 3.9+、Node 22.12+。在仓库根目录运行以下命令。
+
+```sh
+(cd frontend && npm ci && npx playwright install chromium)
+(cd backend && mvn test)
+(cd frontend && npm run test:unit && npm run build)
+bash ./验收4D-1R.command --auto
+```
+
+运行 `bash ./验收4D-1R.command` 进入隔离手动验收，详见 [邀请验收说明](docs/4D-1R.md)。测试账号仅供本地使用。
+
+从最新 main 创建功能分支，完成测试后通过 Pull Request 合并。请勿提交 .env、个人数据库、上传文件或邀请链接。历史交付压缩包与本机运行截图未随仓库发布。
+
+## 本机启动
+
+在 Mac 上双击「启动绘镜.command」，保留终端，看到 Vite 启动完成后访问 http://127.0.0.1:5200/ 。使用「停止绘镜.command」或在启动窗口按 Ctrl+C 停止。请先安装 Java 17 以上、Maven 3.9、Node 22.12 以上及 npm。
+
+第一次使用请创建管理员。登录后进入空白个人工作空间，先建项目，再建脚本或分镜。点项目标题旁的铅笔可改名、移动或删除，星号用于收藏。点击侧栏工作空间名称可修改账户或退出。等左下角显示“已保存”后再关闭。
+
+工程独立于原绘镜和片场。默认只连接新数据库。浏览器中的旧数据不会自动导入。新上传的文件、图层、音轨、版本及评论使用服务器保存。4B 本机原件请保留原浏览器和备份。升级前先关闭实例，备份数据库与上传目录。真实浏览器和 MySQL 验收尚未完成，见 [4C 测试报告](docs/4C-report.md)。
+
+- [启动与排错](docs/startup.md)
+- [验收与测试边界](docs/acceptance.md)
+- [架构](docs/architecture.md) · [数据库](docs/database.md) · [接口](docs/api.md) · [数据保留](docs/data-migration.md)
+- [开发记录](DEVELOPMENT_PROGRESS.md)
+
+4D-1 的独立四账号验收入口为「验收4D-1.command」。[升级、权限、测试结果和已知限制](docs/4D-1.md)。
