@@ -54,10 +54,14 @@ public class FrameVersionService {
     return value;
   }
 
-  private void snapshot(FrameWorkspace space, ObjectNode doc, String note) {
-    snapshot(space, doc, note, note, false);
+  private record RestoreInfo(int source, int backup) {}
+
+  private void snapshot(FrameWorkspace space, ObjectNode doc, String name, String note, boolean imported) {
+    snapshot(space, doc, name, note, imported, null);
   }
-  private void snapshot(FrameWorkspace space,ObjectNode doc,String name,String note,boolean imported) {
+
+  private void snapshot(FrameWorkspace space, ObjectNode doc, String name, String note,
+      boolean imported, RestoreInfo restore) {
     var row = new FrameVersion();
     row.workspace = space;
     row.docId = doc.path("id").asText();
@@ -71,6 +75,9 @@ public class FrameVersionService {
         .put("authorId", creator.id)
         .put("authorName", creator.displayName)
         .put("imported", imported);
+    if (restore != null) {
+      value.put("restoredFrom", restore.source()).put("backupVersion", restore.backup());
+    }
     var copy=doc.deepCopy();
     if(!imported) {
       copy.putArray("comments");
@@ -114,12 +121,20 @@ public class FrameVersionService {
     if (input.restore() == null) {
       snapshot(space, current, input.name(), input.note(), false);
     } else {
-      snapshot(space, current, "恢复前自动保存");
-    }
-    if (input.restore()!=null) {
-      var chosen = list(id).stream().filter(v -> v.path("data").path("version").asInt()==input.restore())
-          .findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND,"历史版本不存在"));
-      var restored = (ObjectNode)chosen.get("data");
+      int backup = next - 1;
+      int source = input.restore();
+      if (source <= 0 || source >= backup) {
+        throw new ResponseStatusException(BAD_REQUEST, "只能恢复早于当前稿的版本");
+      }
+      var chosen = history.findByWorkspaceAndDocIdAndVersionNo(space, id, source)
+          .map(this::parse)
+          .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "历史版本不存在"));
+      if (!(chosen.get("data") instanceof ObjectNode restored)
+          || !id.equals(restored.path("id").asText())
+          || restored.path("version").asInt() != source
+          || !current.path("type").equals(restored.path("type"))) {
+        throw new ResponseStatusException(CONFLICT, "历史内容与当前文档不匹配");
+      }
       assets.validate(restored,space,true);
       for (var shot : restored.path("shots")) {
         for (var image : shot.path("images")) {
@@ -130,11 +145,13 @@ public class FrameVersionService {
         }
       }
       // 恢复稿和恢复前稿分别保留各自的修订序列，不把将来的修订写回旧快照。
+      snapshot(space, current, "恢复前自动保存", "恢复 v" + source + " 前的当前稿", false);
       restored.set("parent",current.get("parent"));
       restored.put("status","草稿").put("version",next++);
       state.docs().set(state.docs().indexOf(current),restored);
       current = restored;
-      snapshot(space,current,"恢复自 v"+input.restore());
+      snapshot(space, current, "恢复自 v" + source, "恢复前的内容保留在 v" + backup,
+          false, new RestoreInfo(source, backup));
     }
     current.put("version",next);
     frames.versionEvent(space,id,input.restore()!=null);

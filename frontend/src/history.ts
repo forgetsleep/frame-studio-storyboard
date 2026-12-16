@@ -11,6 +11,8 @@ export type Snapshot = {
   authorId?: string;
   authorName?: string;
   imported?: boolean;
+  restoredFrom?: number;
+  backupVersion?: number;
 };
 function openHistory(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -61,15 +63,13 @@ export async function archive(
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("versions", "readwrite");
-      const add = tx
-        .objectStore("versions")
-        .add({
-          data,
-          at,
-          note,
-          name,
-          authorName: user.value?.displayName || "本机用户",
-        });
+      const add = tx.objectStore("versions").add({
+        data,
+        at,
+        note,
+        name,
+        authorName: user.value?.displayName || "本机用户",
+      });
       add.onsuccess = () => {
         try {
           persist();

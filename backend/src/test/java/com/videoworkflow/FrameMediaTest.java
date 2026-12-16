@@ -91,7 +91,17 @@ class FrameMediaTest {
       ((ObjectNode)state.at("/docs/1/shots/1")).put("title","修改");
       ((ObjectNode)state.at("/preferences/catalog").get(image)).put("trash",true);
       server.call(put(TREE),state,200);
-      server.call(post(VERSIONS),Map.of("revision",3,"workspaceId",space,"restore",1),200);
+      for (int invalidVersion : java.util.List.of(0, 2, 3)) {
+        server.call(post(VERSIONS), Map.of("revision",3,"workspaceId",space,"restore",invalidVersion),400);
+      }
+      assertEquals(1,server.call(get(VERSIONS),null,200).size());
+      var restore = Map.of("revision",3,"workspaceId",space,"restore",1);
+      server.call(post(VERSIONS), restore, 200);
+      server.call(post(VERSIONS), restore, 409);
+      var snapshots = server.call(get(VERSIONS),null,200);
+      assertEquals(1, snapshots.at("/0/restoredFrom").asInt());
+      assertEquals(2, snapshots.at("/0/backupVersion").asInt());
+      assertEquals("修改", snapshots.at("/1/data/shots/1/title").asText());
       assertFalse(read().at("/docs/1/shots/1").has("title"));
       assertEquals(3,server.call(get(VERSIONS),null,200).size());
       server.call(post("/api/auth/logout"),null,200);

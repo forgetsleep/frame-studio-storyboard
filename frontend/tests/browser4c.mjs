@@ -50,7 +50,7 @@ async function login(page, register = false) {
     .getByText(register ? "创建管理员" : "登录工作空间", { exact: true })
     .waitFor();
   await page.locator("[autocomplete=username]").fill("review4c");
-  if (register) await page.locator(".signin input[maxlength]").fill("审片员");
+  if (register) await page.getByLabel("显示名称").fill("审片员");
   await page.locator("input[type=password]").fill("test-only-4c-1234");
   await page.locator(".signin .black:enabled").click();
   await page.locator(".shell").waitFor();
@@ -155,6 +155,9 @@ try {
   await click(".revisions button:nth-of-type(2)");
   await snap("05-history");
   await click(".history-box .actions .black");
+  await text("确认恢复");
+  await l(".history-box .receipt").waitFor();
+  await title("关闭历史");
   await l(".history-box").waitFor({ state: "hidden" });
   await saved();
   await p.reload();

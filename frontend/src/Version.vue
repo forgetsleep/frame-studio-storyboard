@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { compare } from "./comparison";
 import VersionCompare from "./VersionCompare.vue";
 import { demo } from "./api/client";
-import { versionCommand } from "./api/workspace";
+import { conflict, versionCommand } from "./api/workspace";
 import { src } from "./storage/media";
 
 import { user } from "./api/auth";
@@ -92,7 +93,35 @@ const changes = computed(() => {
   }
   return rows;
 });
+const confirmation = ref<number>();
+const receipt = ref("");
+const rollback = computed(() => {
+  const latest = history.value.find((v) => v.data.version === doc.version - 1);
+  if (!latest?.restoredFrom || latest.backupVersion !== doc.version - 2) return;
+  return history.value.find((v) => v.data.version === latest.backupVersion);
+});
+const impact = computed(() =>
+  selected.value
+    ? compare(doc, selected.value.data).filter((r) => r.kind !== "未变")
+    : [],
+);
+function prepare(target?: Snapshot) {
+  if (disabled || busy.value || !target) return;
+  selected.value = target;
+  error.value = "";
+  confirmation.value = doc.version;
+}
+function cancel() {
+  confirmation.value = undefined;
+  error.value = "";
+}
+function escape(e: Event) {
+  if (busy.value || confirmation.value !== undefined) e.preventDefault();
+  if (!busy.value) cancel();
+}
 async function show() {
+  cancel();
+  receipt.value = "";
   comparing.value = false;
   selected.value = undefined;
   history.value = [];
@@ -111,6 +140,10 @@ async function show() {
 }
 async function commit() {
   if (busy.value || disabled) return;
+  if (selected.value && confirmation.value !== doc.version) {
+    error.value = "当前稿已经变化，请返回历史重新核对。";
+    return;
+  }
   busy.value = true;
   error.value = "";
   const old = selected.value?.data;
@@ -124,8 +157,26 @@ async function commit() {
         name.value.trim(),
       );
       Object.assign(doc, draft);
-      if (old) emit("restored");
-      dialog.value?.close();
+      if (old) {
+        emit("restored");
+        cancel();
+        receipt.value =
+          "已从 v" +
+          old.version +
+          " 恢复到草稿 v" +
+          draft.version +
+          "，恢复前的内容保存在 v" +
+          (next - 1) +
+          "。";
+        selected.value = undefined;
+        name.value = note.value = query.value = "";
+        history.value = [];
+        try {
+          history.value = await versions(doc.id);
+        } catch {
+          error.value = "恢复已完成，重新打开版本历史可查看备份。";
+        }
+      } else dialog.value?.close();
       return;
     }
     const revision: Doc = old
@@ -169,13 +220,13 @@ async function commit() {
     ref="dialog"
     class="history-box"
     aria-label="版本历史"
-    @cancel="busy && $event.preventDefault()"
+    @cancel="escape"
     @keydown.stop
   >
     <div class="row heading">
       <History /><strong class="grow">版本历史</strong>
       <button
-        v-if="history.length"
+        v-if="history.length && confirmation === undefined"
         class="toggle-compare"
         @click="comparing = !comparing"
         :disabled="busy"
@@ -192,7 +243,59 @@ async function commit() {
       :history="history"
       :initial="selected?.data.version ?? history[0].data.version"
     />
-    <div v-show="!comparing" class="history-body">
+    <section
+      class="restore-check"
+      v-if="confirmation !== undefined && selected"
+    >
+      <small>恢复确认 · {{ doc.name }}</small>
+      <h2>恢复到 v{{ selected.data.version }} · {{ label(selected) }}？</h2>
+      <p>
+        先把当前稿保存为 v{{ confirmation }}，保留已有历史。{{
+          demo
+            ? "本机演示版将一并恢复快照中的评论。"
+            : "评论单独保存，不随版本回滚。"
+        }}
+      </p>
+      <ol>
+        <li>v{{ confirmation }} · 恢复前自动备份</li>
+        <li v-if="!demo">
+          v{{ confirmation + 1 }} · 记录从 v{{
+            selected.data.version
+          }}
+          恢复的内容
+        </li>
+        <li>v{{ confirmation + (demo ? 1 : 2) }} · 继续编辑，状态重置为草稿</li>
+      </ol>
+      <strong>内容变化 · {{ impact.length }} 项</strong>
+      <p v-if="!impact.length">所比较的字段没有变化，确认后仍会创建新版本。</p>
+      <div v-for="r in impact" :key="r.title" class="impact">
+        {{ r.kind }} · {{ r.title
+        }}<small>{{ r.values.map((v) => v.label).join("、") }}</small>
+      </div>
+    </section>
+    <div
+      v-if="
+        !comparing &&
+        confirmation === undefined &&
+        !selected &&
+        (receipt || rollback)
+      "
+      class="receipt"
+      role="status"
+    >
+      <span>{{
+        receipt ||
+        "最近一次恢复前的内容保存在 v" + rollback?.data.version + "。"
+      }}</span>
+      <button
+        v-if="rollback && !disabled"
+        :disabled="busy"
+        @click="prepare(rollback)"
+      >
+        撤回上次恢复
+      </button>
+    </div>
+    <div v-show="!comparing && confirmation === undefined" class="history-body">
       <div class="revisions">
         <button
           :class="{ active: !selected }"
@@ -329,7 +432,17 @@ async function commit() {
       </section>
     </div>
     <div v-if="error" role="alert">{{ error }}</div>
-    <div v-show="!comparing" class="row actions">
+    <div v-if="confirmation !== undefined" class="row actions">
+      <button :disabled="busy" @click="cancel">取消</button>
+      <button
+        class="black"
+        :disabled="busy || (!demo && conflict) || disabled"
+        @click="commit"
+      >
+        {{ busy ? "恢复中…" : "确认恢复" }}
+      </button>
+    </div>
+    <div v-else v-show="!comparing" class="row actions">
       <small class="grow">{{
         selected && !disabled
           ? demo
@@ -337,7 +450,12 @@ async function commit() {
             : "恢复前会自动保存当前稿，评论保持不变。"
           : history.length + " 份历史快照"
       }}</small>
-      <button v-if="!disabled" class="black" :disabled="busy" @click="commit">
+      <button
+        v-if="!disabled"
+        class="black"
+        :disabled="busy"
+        @click="selected ? prepare(selected) : commit()"
+      >
         <RotateCcw v-if="selected" /><Check v-else />{{
           selected
             ? "从 v" + selected.data.version + " 恢复为新稿"
@@ -348,6 +466,43 @@ async function commit() {
   </dialog>
 </template>
 <style scoped>
+.restore-check {
+  padding: 20px 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  border-block: 1px solid var(--line);
+}
+.restore-check h2 {
+  font-size: 19px;
+  margin: 6px 0;
+}
+.restore-check ol {
+  background: #f5f5f1;
+  padding: 14px 32px;
+  border-radius: 9px;
+}
+.impact {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.impact small {
+  display: block;
+  color: #63655f;
+}
+.receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  background: #ebf6ef;
+  color: #265835;
+}
+.receipt button {
+  font-weight: 600;
+  text-decoration: underline;
+}
 .history-box {
   width: min(940px, 95vw);
   max-height: 92dvh;

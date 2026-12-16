@@ -126,6 +126,7 @@ export async function versionCommand(
     return result.data;
   } catch (e) {
     failed.value = true;
+    conflict.value = e instanceof ApiError && e.status === 409;
     status.value = "版本操作未确认 · " + (e as Error).message;
     throw e;
   } finally {

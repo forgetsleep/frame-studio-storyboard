@@ -1,4 +1,6 @@
-# 绘镜 Storyboard · 4E-2
+# 绘镜 Storyboard · 4E-3
+
+[恢复与撤回保护](docs/4E-3.md) · 运行 `bash ./验收4E-3.command` 打开独立验收环境。
 
 [双版本比较](docs/4E-2.md) · 运行 `bash ./验收4E-2.command` 打开独立验收环境。
 
