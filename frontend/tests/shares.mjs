@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+export async function checkShares({
+  browser,
+  owner: p,
+  editor,
+  team,
+  doc,
+  base,
+  call,
+  manual,
+  shot,
+}) {
+  p.setDefaultTimeout(7500);
+  const path = "/frame/workspace?space=" + team;
+  const state = await call(p, path);
+  const board = state.docs.find((d) => d.id === doc);
+  const art = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  await art.goto(base + "/coast/0.svg");
+  const png = await art.screenshot();
+  await art.close();
+  const upload = await p.request.post(base + "/api/frame/assets", {
+    headers: {
+      "X-Workspace": team,
+      "X-CSRF-TOKEN": (await call(p, "/auth/csrf")).token,
+    },
+    multipart: {
+      workspaceId: team,
+      file: { name: "test.png", mimeType: "image/png", buffer: png },
+    },
+  });
+  assert(upload.ok(), await upload.text());
+  const asset = await upload.json();
+  state.preferences.catalog ??= {};
+  state.preferences.catalog[asset.key] = asset.metadata;
+  board.shots[0].images.push(asset.key);
+  board.shots[0].rev = 1;
+  board.shots[0].prompt = "隐藏提示词";
+  board.shots[0].dialogue = "隐藏台词";
+  await call(p, path, state, "PUT");
+  const root = "/frame/documents/" + doc;
+  await call(p, root + "/versions?space=" + team, {
+    workspaceId: team,
+    revision: (await call(p, path)).revision,
+    name: "客户初审",
+  });
+  const next = await call(p, path);
+  next.docs.find((d) => d.id === doc).shots[0].title = "内部后续草稿";
+  await call(p, path, next, "PUT");
+  await p.goto(base + "/#/board/" + doc + "?review=1");
+  await p.reload();
+  await p.getByRole("button", { name: "分享设置" }).click();
+  const panel = p.locator(".share-links");
+  await panel.getByPlaceholder("例如，客户初审").fill("客户 A");
+  await panel.locator("input[type=password]").fill("example-4F-test");
+  for (const label of ["评论", "审批", "下载镜头表"])
+    await panel.getByLabel(label, { exact: true }).check();
+  await panel.getByText("创建审阅链接").click();
+  const href = await panel.getByLabel("免登录链接").inputValue();
+  await shot(p, "23-分享设置");
+  const guest = await browser.newPage({
+    viewport: { width: 1100, height: 800 },
+  });
+  guest.setDefaultTimeout(6500);
+  await guest.goto(href);
+  const pwd = guest.getByLabel("访问密码");
+  await pwd.fill("wrong-password");
+  await guest.getByText("打开分镜").click();
+  await guest.waitForLoadState("networkidle");
+  assert.equal(await guest.locator("article").count(), 0);
+  await pwd.fill("example-4F-test");
+  await guest.getByText("打开分镜").click();
+  await guest.locator("article img[src^=blob]").waitFor();
+  assert.equal(await guest.locator("article").count(), 3);
+  assert.doesNotMatch(
+    await guest.locator("body").innerText(),
+    /内部后续草稿|隐藏台词|隐藏提示词|内部初剪/,
+  );
+  await guest.waitForFunction(() =>
+    Array.from(document.images).every((i) => i.naturalWidth > 0),
+  );
+  await shot(guest, "24-访客审阅");
+  await guest.getByLabel("访客姓名").fill("客户甲");
+  await guest.getByLabel("反馈内容").fill("保留海浪声");
+  await guest.getByText("发送评论").click();
+  await guest.getByText("反馈已提交给项目负责人").waitFor();
+  const file = guest.waitForEvent("download");
+  await guest.getByText("下载镜头表").click();
+  assert.match((await file).suggestedFilename(), /v1/);
+  await guest.getByLabel("访客姓名").fill("客户甲");
+  await guest.getByLabel("反馈内容").fill("开场通过");
+  guest.once("dialog", (d) => d.accept());
+  await guest.getByText("通过此版").click();
+  await guest.getByText("反馈已提交给项目负责人").waitFor();
+  await panel.getByTitle("刷新链接与反馈").click();
+  await panel.locator("summary").click();
+  await panel.getByText(/开场通过/).waitFor();
+  await panel.getByText(/保留海浪声/).waitFor();
+  const links = root + "/links?space=" + team;
+  const unauthorized = await editor.request.get(base + "/api" + links);
+  assert.equal(unauthorized.status(), 403);
+  await call(p, links, { label: "客户 B", days: 1 });
+  const records = await call(p, links);
+  const live = records.find((r) => r.label === "客户 B");
+  assert.equal(live.responses.length, 0);
+  const viewer = await browser.newPage({
+    viewport: { width: 390, height: 700 },
+  });
+  viewer.setDefaultTimeout(7500);
+  await viewer.goto(base + "/#/guest/" + live.ticket);
+  await viewer.getByText(/内部后续草稿/).waitFor();
+  assert.equal(await viewer.locator(".reply").count(), 0);
+  assert(
+    await viewer
+      .locator(".guest")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  );
+  await viewer.locator("article img[src^=blob]").waitFor();
+  await shot(viewer, "25-手机只读");
+  for (const action of ["approve", "download", "comment"]) {
+    const r = await viewer.request.post(base + "/api/guest/board", {
+      headers: { "X-CSRF-TOKEN": (await call(viewer, "/auth/csrf")).token },
+      data: {
+        ticket: live.ticket,
+        version: 2,
+        action,
+        guestName: "客户",
+        message: "test",
+      },
+    });
+    assert.equal(r.status(), 403);
+  }
+  if (manual) {
+    await panel.getByTitle("刷新链接与反馈").click();
+    await panel.getByText("客户 B", { exact: true }).waitFor();
+    await p.bringToFront();
+  }
+  if (!manual) {
+    p.once("dialog", (d) => d.accept());
+    await panel.getByText("撤销链接", { exact: true }).first().click();
+    await panel.getByText("链接已撤销").waitFor();
+    await guest.reload();
+    await guest.getByText("暂时无法访问").waitFor();
+    assert.equal(await guest.locator("article").count(), 0);
+  }
+  console.log("分享密码、固定版、当前稿、图片、反馈、权限隔离及链接检查通过");
+}

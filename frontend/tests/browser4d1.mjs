@@ -281,6 +281,20 @@ try {
       base,
     });
   }
+  if (process.argv.includes("--shares")) {
+    const { checkShares } = await import("./shares.mjs");
+    await checkShares({
+      browser,
+      owner,
+      editor,
+      team,
+      doc,
+      base,
+      call,
+      manual,
+      shot,
+    });
+  }
   assert.deepEqual(errors, []);
   console.log("四个独立登录窗口已准备好。截图目录", output);
   if (manual) {

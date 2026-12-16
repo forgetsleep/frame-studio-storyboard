@@ -59,6 +59,7 @@ public class SecurityConfig {
         a ->
         a.requestMatchers(
         "/api/auth/csrf",
+        "/api/guest/board",
         "/api/auth/register",
         "/api/auth/login",
         "/api/auth/setup",

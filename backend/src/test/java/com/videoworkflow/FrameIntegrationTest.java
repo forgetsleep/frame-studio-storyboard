@@ -36,9 +36,11 @@ class FrameIntegrationTest {
       schema += Files.readString(Path.of("../database/migrations/h2/V4__teams.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V5__inviter.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V6__notifications.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V7__board_shares.sql"));
       for (String query : schema.split(";"))
         if (!query.isBlank()) statement.execute(query);
     }
+    String ticket;
     try (var context = server.open(root,"validate")) {
       server.mvc.perform(get(URL)).andExpect(status().isUnauthorized());
       assertTrue(server.call(get("/api/auth/setup"),null,200).get("needsSetup").asBoolean());
@@ -56,6 +58,12 @@ class FrameIntegrationTest {
             {"id":"x","sec":2,"images":["ref"],"comments":["保留"]},{"id":"y","sec":3}]}]
           """));
       server.call(put(URL),state,200);
+      String links="/api/frame/documents/b/links";
+      server.call(post(links), Map.of("days",1,"approval",true),400);
+      server.call(post(links), Map.of("days",0),400);
+      server.call(post(links), Map.of("days",1),200);
+      ticket=server.call(get(links),null,200).at("/0/ticket").asText();
+      assertEquals(64,ticket.length());
       server.call(put(URL),state,409);
       state = read();
       assertEquals(2,state.get("projects").size());
@@ -76,6 +84,16 @@ class FrameIntegrationTest {
       server.call(post("/api/auth/logout"),null,200);
     }
     try (var context = server.open(root,"validate")) {
+      var request = Map.of("ticket",ticket,"action","view");
+      var shared = server.call(post("/api/guest/board"),request,200);
+      assertEquals(2,shared.path("shots").size());
+      assertFalse(shared.toString().contains("保留"));
+      server.call(post("/api/guest/board"),Map.of("ticket",ticket,"action","download","version",1),403);
+      var repository = context.getBean(com.videoworkflow.repository.BoardShareRepository.class);
+      var expired = repository.findByTicket(ticket).orElseThrow();
+      expired.expires = System.currentTimeMillis()-1;
+      repository.saveAndFlush(expired);
+      server.call(post("/api/guest/board"),request,410);
       server.call(post("/api/auth/login"),Map.of("username","author","password","second-test-password"),200);
       var state = read();
       assertTrue(state.at("/projects/1/favorite").asBoolean());

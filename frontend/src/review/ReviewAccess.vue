@@ -1,4 +1,19 @@
 <script setup lang="ts">
+import ShareLinks from "./ShareLinks.vue";
+import type { Doc } from "../service";
+import { demo } from "../api/client";
+import { user } from "../api/auth";
+import { useStudio } from "../store";
+const props = defineProps<{ doc: Doc; external: boolean }>();
+function leader() {
+  return (
+    !props.external &&
+    !!user.value &&
+    useStudio().d.projects.some(
+      (p) => p.id === props.doc.parent && p.leaderId === user.value?.id,
+    )
+  );
+}
 import { team } from "../api/spaces";
 import { ref } from "vue";
 import { useDiscussion } from "./useDiscussion";
@@ -27,11 +42,16 @@ async function copy() {
 </script>
 <template>
   <div class="access">
-    <h3>审阅权限</h3>
+    <ShareLinks
+      v-if="!demo && !external && (feed?.owner || leader())"
+      :key="doc.id"
+      :doc="doc"
+    />
+    <h3>账号授权</h3>
     <p>我的岗位 · {{ feed?.job }}</p>
     <template v-if="feed?.owner">
       <p>
-        仅已授权的账号可打开此分镜。客户和外部审阅者只能查看公开评论。{{
+        此入口仅供已授权的账号登录使用。客户和外部审阅者只能查看公开评论。{{
           team
             ? "内部成员请通过团队成员页邀请。"
             : "其他岗位可查看团队评论并处理讨论。"
@@ -74,7 +94,7 @@ async function copy() {
       <p role="status">{{ status }}</p></template
     >
     <p v-else>
-      仅项目负责人可管理授权。{{
+      仅空间所有者可管理账号授权。{{
         feed?.internal
           ? "你可以查看团队评论。"
           : "你可以查看所有审阅者可见的评论。"

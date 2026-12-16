@@ -282,7 +282,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <component :is="[Share2, Activity, MessageCircle][i]" />{{ name }}
         </button>
       </div>
-      <ReviewAccess v-if="tab === '分享设置'" />
+      <ReviewAccess v-if="tab === '分享设置'" :doc="doc" :external="external" />
       <div class="events" v-if="tab === '活动'">
         <h3>分镜活动</h3>
         <button

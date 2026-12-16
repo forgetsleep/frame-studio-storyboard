@@ -8,10 +8,15 @@ import "./style.css";
 import Invite from "./Invite.vue";
 import { invitation } from "./api/invitation";
 import { canLeave } from "./api/spaces";
-invitation();
+const guest = location.hash.startsWith("#/guest/");
+if (!guest) invitation();
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
+    {
+      path: "/guest/:ticket?",
+      component: () => import("./review/GuestBoard.vue"),
+    },
     { path: "/invite/:ticket?", component: Invite },
     { path: "/", redirect: "/0" },
     { path: "/review/:id", component: SharedReview },
@@ -21,7 +26,9 @@ const router = createRouter({
 router.beforeEach((to, from) => {
   if (
     from.matched.length &&
-    (to.query.invite !== undefined ||
+    (to.path.startsWith("/guest/") ||
+      from.path.startsWith("/guest/") ||
+      to.query.invite !== undefined ||
       to.path.startsWith("/invite") ||
       from.path.startsWith("/invite"))
   ) {
@@ -31,4 +38,8 @@ router.beforeEach((to, from) => {
     return false;
   }
 });
-createApp(Session).use(createPinia()).use(router).mount("#app");
+if (guest) {
+  import("./review/GuestBoard.vue").then(({ default: GuestBoard }) =>
+    createApp(GuestBoard).use(router).mount("#app"),
+  );
+} else createApp(Session).use(createPinia()).use(router).mount("#app");
