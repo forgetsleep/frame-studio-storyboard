@@ -313,6 +313,7 @@ function selectLayer(i: number) {
   line.value = object.value.line;
 }
 defineExpose({
+  busy,
   add,
   check,
   save,
@@ -346,6 +347,7 @@ defineExpose({
         transform: 'translate(' + pan[0] + 'px,' + pan[1] + 'px)',
       }"
     />
+    <div @pointerdown.stop @pointerup.stop><slot /></div>
     <span v-if="busy || failed">{{ failed ? "读取失败" : "处理中…" }}</span>
   </div>
   <div class="drawcontrols">
@@ -534,6 +536,10 @@ canvas {
 .drawcontrols .upload {
   margin: 0;
   padding: 5px;
+}
+.drawcontrols .row {
+  border: 1px solid #e6e6df;
+  box-shadow: 0 2px 8px #18181006;
 }
 @media (max-width: 600px) {
   .drawcontrols {

@@ -1,4 +1,6 @@
-# 绘镜 Storyboard · 4D-3
+# 绘镜 Storyboard · 4E
+
+[单镜头编辑与机位规划](docs/4E.md) · 运行 `bash ./验收4E.command` 打开临时验收项目。
 
 [协作提醒与冲突保护](docs/4D-3.md) · 手动验收运行 `bash ./验收4D-3.command`。使用 MySQL 时先备份并应用 V6。
 

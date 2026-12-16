@@ -2,12 +2,13 @@
 import { maySetStatus, type Project } from "./api/projectRoles";
 import { demo } from "./api/client";
 import Transfer from "./components/Transfer.vue";
-import { src, notify } from "./storage/media";
+import { src, notify, read, download } from "./storage/media";
 import Assistant from "./components/ai/Assistant.vue";
 import Library from "./components/assets/Library.vue";
 import { computed, ref, onUnmounted, watch, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import {
+  Download,
   LayoutGrid,
   Table2,
   Minus,
@@ -70,7 +71,9 @@ const icons = {
 };
 import ReviewWorkspace from "./review/ReviewWorkspace.vue";
 import { provideDiscussion } from "./review/useDiscussion";
-provideDiscussion(a.id);
+const { counts: commentCounts } = provideDiscussion(a.id);
+const inspector = ref(true),
+  toolTab = ref(0);
 const reviewTarget = ref(""),
   activityTab = ref(false);
 function enterReview(target = "", activity = false) {
@@ -186,6 +189,8 @@ function focus(s: Shot) {
   if (panel.value === 2) return;
   a.selected = s.id;
   mode.value = "编辑器";
+  inspector.value = true;
+  more.value = "";
 }
 function image(url: string, target = shot.value) {
   if (target.locked || locked.value || !a.shots.includes(target))
@@ -235,6 +240,32 @@ function attachAsset(e: Event) {
   }
 }
 const editor = ref<InstanceType<typeof CanvasEditor>>();
+const revisionKey = ref(0);
+function switchRevision(delta: number) {
+  const s = shot.value;
+  if (s.locked || !s.images[s.rev + delta] || !editor.value?.check()) return;
+  save();
+  s.rev += delta;
+  revisionKey.value++;
+  store.touch(a, "切换图片修订");
+}
+async function downloadRevision() {
+  const s = shot.value,
+    rev = s.rev;
+  try {
+    const file = await read(s.images[rev]);
+    download(
+      file,
+      (s.title || "镜头") +
+        "-R" +
+        (rev + 1) +
+        "." +
+        (file.type.split("/")[1]?.split("+")[0] || "png"),
+    );
+  } catch {
+    notify("无法读取当前图片修订");
+  }
+}
 function jump(i: number) {
   if (!a.shots[i] || (editor.value && !editor.value.check())) return;
   if (a.shots[i]) {
@@ -595,7 +626,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       <Fields v-if="panel === 4" :doc="a" :icons="icons" />
     </aside>
 
-    <div v-if="mode" class="focus">
+    <div v-if="mode" class="focus" :class="{ frameStudio: mode === '编辑器' }">
       <main>
         <div class="row focusbar">
           <button title="退出聚焦" @click="close"><X /></button>
@@ -608,15 +639,44 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               {{ t }}
             </button>
           </div>
-          <span />
+          <button
+            v-if="mode === '编辑器'"
+            :title="inspector ? '收起面板' : '展开面板'"
+            @click="inspector = !inspector"
+          >
+            <PanelRight /></button
+          ><span v-else />
         </div>
         <CanvasEditor
           v-if="mode === '编辑器'"
           ref="editor"
-          :key="shot.id"
+          :key="shot.id + revisionKey"
           :shot="shot"
           @save="image($event)"
-        />
+          ><div v-if="shot.images.length" class="revisionBar row">
+            <button
+              title="上一图片修订"
+              :disabled="editor?.busy || shot.locked || !shot.rev"
+              @click="switchRevision(-1)"
+            >
+              <ChevronLeft />
+            </button>
+            <span>R{{ shot.rev + 1 }} / {{ shot.images.length }}</span>
+            <button
+              title="下一图片修订"
+              :disabled="
+                editor?.busy ||
+                shot.locked ||
+                shot.rev + 1 >= shot.images.length
+              "
+              @click="switchRevision(1)"
+            >
+              <ChevronRight />
+            </button>
+            <button title="下载当前修订" @click="downloadRevision">
+              <Download />
+            </button></div
+        ></CanvasEditor>
         <div v-else class="stage">
           <img v-if="img(shot)" :src="src(img(shot))" /><span v-else>{{
             shot.title || "尚无画面"
@@ -639,23 +699,61 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           v-model:drag="drag"
         />
       </main>
-      <aside class="panel">
-        <div class="row">
-          <strong class="grow"
-            >镜头 {{ index + 1 }}　/　{{ shots.length
-            }}<small v-if="editor?.dirty">画布尚未保存</small></strong
-          ><button title="上一镜" @click="jump(index - 1)">
-            <ChevronLeft /></button
-          ><button title="下一镜" @click="jump(index + 1)">
-            <ChevronRight />
-          </button>
-        </div>
-        <div v-if="mode === '编辑器'" class="row filters">
-          <button :class="{ on: !elements }" @click="elements = false">
-            生成</button
-          ><button :class="{ on: elements }" @click="elements = true">
-            元素
-          </button>
+      <aside class="panel" v-show="inspector || mode !== '编辑器'">
+        <div class="frameHead">
+          <div class="row">
+            <select
+              class="grow"
+              aria-label="选择镜头"
+              :value="index"
+              @change="
+                jump(Number(($event.target as HTMLSelectElement).value));
+                ($event.target as HTMLSelectElement).value = String(index);
+              "
+            >
+              <option v-for="(frame, i) in shots" :key="frame.id" :value="i">
+                镜头 {{ i + 1
+                }}{{
+                  frame.title && frame.title !== "镜头 " + (i + 1)
+                    ? " · " + frame.title
+                    : ""
+                }}
+              </option>
+            </select>
+            <button
+              v-if="mode === '编辑器'"
+              title="查看镜头评论"
+              @click="
+                close();
+                if (!mode) enterReview(shot.id);
+              "
+            >
+              <MessageCircle />{{ commentCounts.get(shot.id) || 0 }}
+            </button>
+            <button
+              title="上一镜"
+              :disabled="editor?.busy || index === 0"
+              @click="jump(index - 1)"
+            >
+              <ChevronLeft />
+            </button>
+            <button
+              title="下一镜"
+              :disabled="editor?.busy || index === shots.length - 1"
+              @click="jump(index + 1)"
+            >
+              <ChevronRight />
+            </button>
+          </div>
+          <small v-if="editor?.dirty">画布尚未保存</small>
+          <div v-if="mode === '编辑器'" class="row filters">
+            <button :class="{ on: !elements }" @click="elements = false">
+              画面设计
+            </button>
+            <button :class="{ on: elements }" @click="elements = true">
+              元素与图层
+            </button>
+          </div>
         </div>
         <section class="stack" v-if="elements && mode === '编辑器'">
           <strong>图层 · {{ editor?.layers.length }}</strong>
@@ -672,8 +770,11 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <strong>素材库</strong>
           <Library picker @pick="editor?.add($event)" />
         </section>
-        <p v-if="shot.title || shot.desc">{{ shot.title }}　{{ shot.desc }}</p>
+        <p v-if="mode !== '编辑器' && (shot.title || shot.desc)">
+          {{ shot.title }}　{{ shot.desc }}
+        </p>
         <Generate
+          v-model:tab="toolTab"
           v-if="!elements && mode === '编辑器'"
           :key="shot.id"
           :shot="shot"
@@ -695,3 +796,132 @@ onUnmounted(() => window.removeEventListener("keydown", key));
     </div>
   </template>
 </template>
+
+<style scoped>
+.frameStudio main {
+  min-height: 0;
+  overflow: hidden;
+}
+.frameStudio .focusbar {
+  flex: none;
+  padding: 14px 20px;
+}
+.frameStudio .focusbar > button {
+  background: white;
+  border: 1px solid #e6e6e0;
+  padding: 9px;
+}
+.frameStudio .focusbar .switch {
+  background: white;
+  border-radius: 24px;
+  border: 1px solid #e9e9e2;
+}
+.frameStudio .switch button {
+  border-radius: 20px;
+  padding: 7px 13px;
+}
+.frameStudio .switch .active {
+  background: #edede8;
+  color: #171715;
+}
+.frameStudio .panel {
+  padding: 0;
+  background: white;
+  box-shadow: -6px 0 18px #28281508;
+  overscroll-behavior: contain;
+}
+.frameStudio .frameHead {
+  padding: 16px 18px 0;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: white;
+  border-bottom: 1px solid #e9e9e3;
+}
+.revisionBar {
+  background: white;
+  border: 1px solid #e7e7e0;
+  border-radius: 9px;
+  font-size: 12px;
+  gap: 3px;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+}
+.revisionBar button {
+  padding: 6px;
+}
+.frameStudio .frameHead select {
+  margin: 0;
+  background: white;
+
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1;
+}
+.frameHead .row {
+  gap: 5px;
+}
+.frameHead .row > button {
+  flex: none;
+}
+.frameHead .row:first-child button {
+  padding: 8px;
+  background: #fafaf7;
+  border: 1px solid #ebebe5;
+}
+.frameHead .filters {
+  margin: 7px 0 0;
+  gap: 20px;
+}
+.frameHead .filters button {
+  font-size: 14px;
+  padding: 10px 0;
+}
+.frameStudio .panel > section:not(.generate) {
+  padding: 16px;
+}
+@media (max-width: 800px) {
+  .frameStudio .panel {
+    height: 54%;
+    border-top: 1px solid #deded8;
+  }
+  .frameStudio .focusbar {
+    padding: 5px 10px;
+  }
+  .frameStudio .frameHead {
+    padding: 8px 12px 0;
+  }
+  .frameHead .filters {
+    margin: 0;
+  }
+  .frameStudio .focusbar .switch button {
+    padding: 4px 8px;
+  }
+}
+@media (max-width: 800px), (max-height: 580px) {
+  .frameStudio .frameHead {
+    position: static;
+  }
+  .revisionBar {
+    bottom: 0;
+    opacity: 0.88;
+  }
+  .revisionBar button {
+    padding: 4px;
+  }
+}
+@media (max-height: 500px) and (min-width: 580px) {
+  .frameStudio.focus {
+    flex-direction: row;
+  }
+  .frameStudio .panel {
+    width: 42%;
+    height: 100%;
+  }
+}
+</style>

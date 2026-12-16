@@ -91,6 +91,14 @@ const img = (s: Shot) => s.images[s.rev];
           >
             <ImagePlus />添加画面
           </button>
+          <button
+            v-if="!locked && !selection"
+            class="openFrame"
+            title="编辑镜头"
+            @click.stop="focus(s)"
+          >
+            <Maximize />编辑
+          </button>
           <CommentBadge :id="s.id" @click.stop="emit('review', s.id)" />
           <div :class="['hover', { show: selection || more === s.id }]">
             <input
@@ -206,3 +214,23 @@ const img = (s: Shot) => s.images[s.rev];
     </section>
   </div>
 </template>
+
+<style scoped>
+.pic .openFrame {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: white;
+  background: #151712bb;
+  border-radius: 7px;
+}
+.pic .openFrame:hover {
+  background: #111;
+}
+</style>
