@@ -1,4 +1,4 @@
-# 绘镜 Storyboard · 5C-1
+# 绘镜 Storyboard · 5C-2
 
 [首镜试画与参考图续画](docs/5B-2.md) · 默认关闭云端绘图，保留本地样片。
 
@@ -50,3 +50,5 @@ bash ./验收4D-3.command --auto
 - [开发记录](DEVELOPMENT_PROGRESS.md)
 
 4D-1 的独立四账号验收入口为「验收4D-1.command」。[升级、权限、测试结果和已知限制](docs/4D-1.md)。
+
+[5C-2 旁白、配音停顿对齐与 SRT 字幕](docs/5C-2.md)

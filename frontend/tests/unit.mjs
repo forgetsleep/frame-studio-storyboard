@@ -175,14 +175,53 @@ console.log(
   "PASS suggestions, tempo, hit testing, CSV, PDF xref, incomplete package rejection, project backup + import with tracks, history and editable layers",
 );
 
-const timingBundle = await build({ entryPoints:["src/composables/timing.ts"], bundle:true,format:"esm", write:false });
-const pace = await import("data:text/javascript;base64,"+Buffer.from(timingBundle.outputFiles[0].contents).toString("base64"));
-assert.deepEqual(pace.distribute([1,1,1],10),[3.34,3.33,3.33]);
-assert.deepEqual(pace.distribute([1,1],0.19),[]);
-assert.deepEqual(pace.distribute([1,999],4000),[400,3600]);
-assert.equal(pace.caption({sub:" ",voice:"旁白",dialogue:"对白"}),"旁白");
-assert.equal(pace.caption({sub:"字幕",voice:"旁白",dialogue:"对白"}),"字幕");
-const weighted = pace.distribute(["出发","从窗户望出去，海岸线逐渐变得清晰。"].map(voice=>pace.readingTime({voice})), 9.17);
-assert(weighted[1]>weighted[0]);
-assert.equal(Math.round((weighted[0]+weighted[1])*100),917);
+const timingBundle = await build({
+  entryPoints: ["src/composables/timing.ts"],
+  bundle: true,
+  format: "esm",
+  write: false,
+});
+const pace = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(timingBundle.outputFiles[0].contents).toString("base64")
+);
+assert.deepEqual(pace.distribute([1, 1, 1], 10), [3.34, 3.33, 3.33]);
+assert.deepEqual(pace.distribute([1, 1], 0.19), []);
+assert.deepEqual(pace.distribute([1, 999], 4000), [400, 3600]);
+assert.equal(
+  pace.caption({ sub: " ", voice: "旁白", dialogue: "对白" }),
+  "旁白",
+);
+assert.equal(
+  pace.caption({ sub: "字幕", voice: "旁白", dialogue: "对白" }),
+  "字幕",
+);
+const weighted = pace.distribute(
+  ["出发", "从窗户望出去，海岸线逐渐变得清晰。"].map((voice) =>
+    pace.readingTime({ voice }),
+  ),
+  9.17,
+);
+assert(weighted[1] > weighted[0]);
+assert.equal(Math.round((weighted[0] + weighted[1]) * 100), 917);
 console.log("PASS automatic timing and captions");
+const lines = [
+  { voice: "第一句。第二句！", sec: 3 },
+  { sub: "", voice: "", sec: 1 },
+  { voice: "结束", sec: 3 },
+];
+assert.equal(pace.subtitleAt(lines[0], 1.5), "第二句！");
+assert.match(pace.srt(lines), /00:00:04,000 --> 00:00:07,000\r\n结束/);
+const recording = {
+  duration: 10,
+  trim: 1,
+  end: 9,
+  start: 0.5,
+  peaks: Array.from({ length: 100 }, (_, i) => (i >= 52 && i < 56 ? 0 : 80)),
+};
+assert.deepEqual(pace.alignVoice([lines[2], lines[2]], recording), {
+  values: [4.9, 3.6],
+  hits: 1,
+});
+assert.equal(pace.alignVoice(lines, { ...recording, peaks: [] }).hits, 0);
+console.log("PASS voice pauses, trim, subtitle splits, SRT");

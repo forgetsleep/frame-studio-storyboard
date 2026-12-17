@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { caption } from "./composables/timing";
+import { subtitleAt } from "./composables/timing";
 import { maySetStatus, type Project } from "./api/projectRoles";
 import { demo } from "./api/client";
 import Transfer from "./components/Transfer.vue";
@@ -336,6 +336,9 @@ import Timeline from "./components/timeline/Timeline.vue";
 import { usePlayback } from "./composables/usePlayback";
 const playback = usePlayback(a, index, mode, locked, total, jump);
 const { current, play, pause, undoTiming, start, locate, captions } = playback;
+const line = computed(() =>
+  subtitleAt(shot.value, current.value - start(index.value)),
+);
 function key(e: KeyboardEvent) {
   if (review.value) return;
   if (document.querySelector("dialog[open],.veil")) return;
@@ -714,8 +717,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           }}</span>
           <span
             class="subtitle-line"
-            v-if="mode === '动态分镜' && captions && caption(shot)"
-            >{{ caption(shot) }}</span
+            v-if="mode === '动态分镜' && captions && line"
+            >{{ line }}</span
           >
         </div>
         <Timeline

@@ -35,7 +35,7 @@ async function attach(t: Track) {
 async function add(e: Event, kind: string) {
   const input = e.target as HTMLInputElement,
     f = input.files?.[0];
-  if (!f) return;
+  if (!f || busy.value || locked) return;
   input.value = "";
   emit("pause");
   busy.value = true;
@@ -55,7 +55,7 @@ async function add(e: Event, kind: string) {
       return Math.round(peak * 100);
     });
     const key = await store.upload(f);
-    if (!key || disposed) return;
+    if (!key || disposed || locked) return;
     const t = {
       id: id(),
       key,
@@ -74,6 +74,7 @@ async function add(e: Event, kind: string) {
     (doc.tracks ??= []).push(t);
     open.value = t.id;
     store.touch(doc, "添加" + kind);
+    return t.id;
   } catch {
     notify("无法解码音频，请尝试 MP3 或 WAV");
   } finally {
@@ -170,6 +171,7 @@ function set(t: Track, k: keyof typeof params, e: Event) {
   el.value = String(t[k]);
   store.touch(doc);
 }
+defineExpose({ add });
 </script>
 <template>
   <section class="mixer">
@@ -182,7 +184,9 @@ function set(t: Track, k: keyof typeof params, e: Event) {
           accept="audio/*,.mp3,.wav"
           @change="add($event, kind)"
       /></label>
-      <small>{{ busy ? "解析波形…" : "点击波形调整音轨 · 单位秒" }}</small>
+      <small>{{
+        busy ? "解析波形…" : "上传配音后，点「旁白与字幕」对齐"
+      }}</small>
     </div>
     <div v-for="(t, index) in doc.tracks" :key="t.id">
       <div class="laneAudio">

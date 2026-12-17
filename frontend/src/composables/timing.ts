@@ -64,3 +64,128 @@ export function distribute(weights: number[], seconds: number) {
   }
   return result.map((v) => v / 100);
 }
+
+export function narration(s: Line) {
+  return s.voice?.trim() || s.dialogue?.trim() || caption(s);
+}
+type FrameLine = Line & { sec: number };
+export function cues(s: FrameLine) {
+  const text = caption(s);
+  if (!text) return [];
+  const phrases =
+    text
+      .match(/[^。！？!?\n]+[。！？!?]*|[。！？!?]+/gu)
+      ?.map((t) => t.trim())
+      .filter(Boolean) || [];
+  const lines =
+    phrases.length > 1 && s.sec >= phrases.length * 0.65 ? phrases : [text];
+  const durations = distribute(
+    lines.map((l) => Math.max(1, Array.from(l).length)),
+    s.sec,
+  );
+  let tick = 0;
+  return lines.map((line, i) => {
+    const start = tick;
+    tick += Math.round(durations[i] * 100);
+    return { line, start, end: tick };
+  });
+}
+export function subtitleAt(s: FrameLine, offset: number) {
+  const rows = cues(s);
+  return (
+    rows.find((r) => r.end > Math.floor(offset * 100 + 1e-6))?.line ??
+    rows.at(-1)?.line ??
+    ""
+  );
+}
+function srtTime(t: number) {
+  const pad = (n: number) => String(Math.floor(n)).padStart(2, "0");
+  return (
+    pad(t / 360000) +
+    ":" +
+    pad((t / 6000) % 60) +
+    ":" +
+    pad((t / 100) % 60) +
+    "," +
+    pad(t % 100) +
+    "0"
+  );
+}
+export function srt(shots: FrameLine[]) {
+  let offset = 0,
+    n = 0;
+  return shots
+    .map((s) => {
+      const block = cues(s)
+        .map((c) =>
+          [
+            ++n,
+            srtTime(offset + c.start) + " --> " + srtTime(offset + c.end),
+            c.line,
+            "",
+            "",
+          ].join("\r\n"),
+        )
+        .join("");
+      offset += Math.round(s.sec * 100);
+      return block;
+    })
+    .join("");
+}
+
+// 用裁切后的波形定位静音中点，找不到合适停顿时保留朗读估算。
+export function alignVoice(
+  shots: FrameLine[],
+  t: {
+    peaks: number[];
+    duration: number;
+    start: number;
+    trim: number;
+    end: number;
+  },
+) {
+  const base = distribute(shots.map(readingTime), t.end - t.trim);
+  if (!base.length) return { values: [], hits: 0 };
+  const peaks = t.peaks,
+    level = Math.max(...peaks) * 0.09;
+  const pauses: number[] = [];
+  for (let i = 0; i < peaks.length; ) {
+    if (peaks[i] > level) {
+      i++;
+      continue;
+    }
+    const first = i;
+    while (i < peaks.length && peaks[i] <= level) i++;
+    const from = (first * t.duration) / peaks.length,
+      to = (i * t.duration) / peaks.length;
+    if (from > t.trim && to < t.end && to - from >= 0.12)
+      pauses.push(Math.round(((from + to) / 2 - t.trim) * 100));
+  }
+  let edge = 0,
+    prev = 0,
+    hits = 0;
+  const values = base.map((v, i) => {
+    edge += Math.round(v * 100);
+    let chosen = edge;
+    if (i < base.length - 1) {
+      const range = Math.min(180, Math.min(v, base[i + 1]) * 40);
+      let best = Infinity;
+      for (const p of pauses) {
+        const distance = Math.abs(p - edge);
+        if (distance <= range && distance < best && p - prev >= 10) {
+          best = distance;
+          chosen = p;
+        }
+      }
+      if (best < Infinity) hits++;
+    }
+    const seconds =
+      (chosen - prev + (i === 0 ? Math.round(t.start * 100) : 0)) / 100;
+    prev = chosen;
+    return seconds;
+  });
+  return {
+    values: values.some((v) => v < 0.1 || v > 3600) ? [] : values,
+    hits,
+  };
+}

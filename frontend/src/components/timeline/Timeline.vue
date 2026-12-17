@@ -18,6 +18,7 @@ import {
   Captions,
 } from "lucide-vue-next";
 import type { usePlayback } from "../../composables/usePlayback";
+import Voice from "./Voice.vue";
 import Pace from "./Pace.vue";
 import AudioMixer from "./AudioMixer.vue";
 import { src } from "../../storage/media";
@@ -38,6 +39,7 @@ const {
 import { useDiscussion, type Note } from "../../review/useDiscussion";
 const emit = defineEmits<{ cue: [note: Note] }>();
 const { notes } = useDiscussion();
+const mixer = ref<InstanceType<typeof AudioMixer>>();
 const ruler = ref<HTMLElement>();
 const drag = defineModel<string>("drag", { required: true });
 const shots = computed(() => a.shots),
@@ -143,6 +145,22 @@ function precise(e: Event) {
       >
         从头播放
       </button>
+      <Voice
+        :upload="async (event) => mixer?.add(event, '配音')"
+        :doc="a"
+        :locked="locked"
+        :index="index"
+        :playing="playing"
+        :current="current"
+        @pause="pause"
+        @jump="jump"
+        @apply="playback.applyPace"
+        @start="
+          pause();
+          seek(0);
+          play();
+        "
+      />
       <Pace
         v-if="!locked"
         :doc="a"
@@ -291,6 +309,7 @@ function precise(e: Event) {
           ><i :style="{ left: (100 * current) / total + '%' }" />
         </div>
         <AudioMixer
+          ref="mixer"
           :doc="a"
           :total="total"
           :current="current"
