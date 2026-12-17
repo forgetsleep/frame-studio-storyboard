@@ -10,6 +10,7 @@
   "dependencies": {
     "fflate": "file:fflate.tgz",
     "lucide-vue-next": "file:lucide.tgz",
+    "mediabunny": "1.66.8",
     "pinia": "^3.0.0",
     "vue": "3.5.43",
     "vue-router": "^4.5.0"

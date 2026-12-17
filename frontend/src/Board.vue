@@ -332,6 +332,7 @@ function apply() {
   panel.value = -1;
 }
 import Fields from "./components/Fields.vue";
+import Movie from "./components/timeline/Movie.vue";
 import Timeline from "./components/timeline/Timeline.vue";
 import { usePlayback } from "./composables/usePlayback";
 const playback = usePlayback(a, index, mode, locked, total, jump);
@@ -670,6 +671,13 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               {{ t }}
             </button>
           </div>
+          <Movie
+            v-if="mode === '动态分镜' && !locked"
+            :doc="a"
+            :total="total"
+            :captions="captions"
+            @pause="pause"
+          />
           <button
             :title="
               (mode === '动态分镜' ? previewPanel : inspector)

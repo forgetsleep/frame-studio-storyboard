@@ -5,4 +5,10 @@ const server = {
   strictPort: true,
   proxy: { "/api": "http://127.0.0.1:18950" },
 };
-export default { plugins: [vue()], base: "./", server, preview: server };
+export default {
+  optimizeDeps: { include: ["mediabunny"] },
+  plugins: [vue()],
+  base: "./",
+  server,
+  preview: server,
+};
