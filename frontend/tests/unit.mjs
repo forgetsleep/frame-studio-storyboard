@@ -174,3 +174,15 @@ assert.equal(state.docs.at(-1).id, "summer");
 console.log(
   "PASS suggestions, tempo, hit testing, CSV, PDF xref, incomplete package rejection, project backup + import with tracks, history and editable layers",
 );
+
+const timingBundle = await build({ entryPoints:["src/composables/timing.ts"], bundle:true,format:"esm", write:false });
+const pace = await import("data:text/javascript;base64,"+Buffer.from(timingBundle.outputFiles[0].contents).toString("base64"));
+assert.deepEqual(pace.distribute([1,1,1],10),[3.34,3.33,3.33]);
+assert.deepEqual(pace.distribute([1,1],0.19),[]);
+assert.deepEqual(pace.distribute([1,999],4000),[400,3600]);
+assert.equal(pace.caption({sub:" ",voice:"旁白",dialogue:"对白"}),"旁白");
+assert.equal(pace.caption({sub:"字幕",voice:"旁白",dialogue:"对白"}),"字幕");
+const weighted = pace.distribute(["出发","从窗户望出去，海岸线逐渐变得清晰。"].map(voice=>pace.readingTime({voice})), 9.17);
+assert(weighted[1]>weighted[0]);
+assert.equal(Math.round((weighted[0]+weighted[1])*100),917);
+console.log("PASS automatic timing and captions");

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { caption } from "./composables/timing";
 import { maySetStatus, type Project } from "./api/projectRoles";
 import { demo } from "./api/client";
 import Transfer from "./components/Transfer.vue";
@@ -713,8 +714,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           }}</span>
           <span
             class="subtitle-line"
-            v-if="mode === '动态分镜' && captions && shot.sub"
-            >{{ shot.sub }}</span
+            v-if="mode === '动态分镜' && captions && caption(shot)"
+            >{{ caption(shot) }}</span
           >
         </div>
         <Timeline

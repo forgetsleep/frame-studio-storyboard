@@ -18,6 +18,7 @@ import {
   Captions,
 } from "lucide-vue-next";
 import type { usePlayback } from "../../composables/usePlayback";
+import Pace from "./Pace.vue";
 import AudioMixer from "./AudioMixer.vue";
 import { src } from "../../storage/media";
 const {
@@ -134,6 +135,22 @@ function precise(e: Event) {
       <button class="black" :title="playing ? '暂停' : '播放'" @click="play">
         <Pause v-if="playing" /><Play v-else /></button
       ><button
+        @click="
+          pause();
+          seek(0);
+          play();
+        "
+      >
+        从头播放
+      </button>
+      <Pace
+        v-if="!locked"
+        :doc="a"
+        :total="total"
+        @pause="pause"
+        @apply="playback.applyPace"
+      />
+      <button
         title="上一镜"
         :disabled="!index"
         @click="
@@ -157,6 +174,7 @@ function precise(e: Event) {
       </button>
       <button
         title="屏幕文字"
+        aria-label="字幕 · 优先显示屏幕文字，其次显示旁白或对白"
         :aria-pressed="captions"
         @click="captions = !captions"
       >
@@ -166,7 +184,7 @@ function precise(e: Event) {
         >{{ stamp(current) }} / {{ stamp(total) }}</span
       >
     </div>
-    <div class="trimControls">
+    <div v-if="!locked" class="trimControls">
       <div class="trimMode">
         <button :aria-pressed="!roll" @click="roll = false">波纹</button
         ><button :aria-pressed="roll" @click="roll = true">滚动</button>
@@ -177,7 +195,7 @@ function precise(e: Event) {
           ? "末镜没有下一镜，请切换波纹"
           : roll
             ? "与下一镜分配时长，整片时长不变"
-            : "当前镜头变长或缩短，后续镜头顺移")
+            : "拖动画面换顺序，拖右边缘调时长")
       }}</span>
     </div>
     <div class="ruler" ref="ruler">
@@ -244,9 +262,10 @@ function precise(e: Event) {
               pause();
               drag = s.id;
             "
+            @dragend="drag = ''"
             @dragover.prevent
             @drop.prevent="
-              drop(i);
+              if (drag) drop(i);
               jump(i);
             "
             :title="i + 1 + ' · ' + s.title + ' · ' + stamp(start(i))"

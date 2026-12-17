@@ -100,6 +100,24 @@ export function usePlayback(
     id: shots.value[i].id,
     sec: shots.value[i].sec,
   });
+  function applyPace(values: number[]) {
+    if (
+      locked.value ||
+      values.length !== shots.value.length ||
+      values.some((v) => !Number.isFinite(v) || v < 0.1 || v > 3600)
+    )
+      return;
+    pause();
+    if (values.some((v, i) => v !== shots.value[i].sec)) {
+      timings.value.push(values.map((_, i) => snapshot(i)));
+      if (timings.value.length > 100) timings.value.shift();
+      futureTimings.value = [];
+      values.forEach((v, i) => (shots.value[i].sec = v));
+      store.touch(a, "自动分配镜头时长");
+    }
+    seek(0);
+    play();
+  }
   function retime(delta: number) {
     if (locked.value || !Number.isFinite(delta)) return;
     pause();
@@ -178,6 +196,7 @@ export function usePlayback(
     locate,
     seek,
     timings,
+    applyPace,
     retime,
     undoTiming,
     pause,

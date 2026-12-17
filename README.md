@@ -1,4 +1,4 @@
-# 绘镜 Storyboard · 5B-2
+# 绘镜 Storyboard · 5C-1
 
 [首镜试画与参考图续画](docs/5B-2.md) · 默认关闭云端绘图，保留本地样片。
 

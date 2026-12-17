@@ -82,6 +82,18 @@ export async function checkAnimatic({
   assert.equal(rows[0].voice, "海岸线的第一班列车。");
   await shot(p, "16-动态分镜");
   if (!manual) {
+    await click("自动配时");
+    const modal = focus.getByRole("dialog");
+    await modal.getByRole("spinbutton").fill("12");
+    await click("平均分配");
+    await click("应用并从头播放");
+    await title("暂停");
+    assert.deepEqual(await lengths(), ["1 · 4s", "2 · 4s", "3 · 4s"]);
+    await title("撤销时长调整");
+    assert.deepEqual(await lengths(), ["1 · 4.25s", "2 · 2.5s", "3 · 3s"]);
+    await click("从头播放");
+    await title("暂停");
+    assert(Number(await focus.getByLabel("播放位置").inputValue()) < 2);
     await title("播放");
     await title("暂停");
     await focus.locator(".track button").last().click();
