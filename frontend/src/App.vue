@@ -172,6 +172,24 @@ const docs = computed(() =>
           : b.time - a.time,
     ),
 );
+const recentBoard = computed(
+  () =>
+    d.docs
+      .filter(
+        (doc) =>
+          doc.type === "分镜" &&
+          doc.shots.length &&
+          projectOf(doc.parent) &&
+          rights(projectOf(doc.parent)).edit &&
+          !ancestors(doc.parent).some((p) => p.archived),
+      )
+      .sort((a, b) => b.time - a.time)[0],
+);
+const starterProject = computed(
+  () =>
+    projectOf(recentBoard.value?.parent) ||
+    children().find((p) => rights(p).edit),
+);
 const visible = computed(() =>
   docs.value.filter((a) => !tab.value || a.type === types[tab.value]),
 );
@@ -521,7 +539,11 @@ function archive(id: string) {
           >
             <Search />
           </button>
-          <StoryStarter :key="current?.id" v-if="current && rights(current).edit && !current.archived" :project-id="current.id" />
+          <StoryStarter
+            :key="current?.id"
+            v-if="current && rights(current).edit && !current.archived"
+            :project-id="current.id"
+          />
           <Transfer v-if="!page" :parent="current?.id" />
           <div
             v-if="page !== 3 && (!current || rights(current).edit)"
@@ -553,7 +575,14 @@ function archive(id: string) {
         <template v-if="!page">
           <div v-if="!current && d.welcome" class="welcome">
             <div class="row">
-              <strong>快速开始</strong><span class="grow" /><button
+              <strong>快速开始</strong
+              ><button
+                class="learn"
+                title="工作空间使用说明"
+                @click="guide = true"
+              >
+                <BookOpen />使用说明</button
+              ><span class="grow" /><button
                 title="关闭引导"
                 @click="d.welcome = false"
               >
@@ -561,24 +590,44 @@ function archive(id: string) {
               </button>
             </div>
             <div class="steps">
+              <StoryStarter
+                v-if="starterProject"
+                :key="starterProject.id"
+                :project-id="starterProject.id"
+                :welcome-name="starterProject.name"
+              />
+              <button v-else @click="start('项目')">
+                <b><Folder /></b>
+                <div><small>01　准备</small>创建第一个项目</div>
+                <ChevronRight />
+              </button>
               <button
-                v-for="(t, i) in [
-                  '认识工作空间',
-                  '编写第一份脚本',
-                  '预览动态分镜',
-                ]"
                 @click="
-                  i === 0
-                    ? (guide = true)
-                    : i === 1
-                      ? start('脚本')
-                      : router.push('/board/summer?play=1')
+                  starterProject
+                    ? (start('脚本'), (parent = starterProject.id))
+                    : start('项目')
                 "
               >
-                <b><component :is="[BookOpen, SquarePen, Film][i]" /></b>
+                <b><SquarePen /></b>
                 <div>
-                  <small>0{{ i + 1 }}　{{ ["入门", "创作", "播放"][i] }}</small
-                  >{{ t }}
+                  <small>02　手动创作</small
+                  >{{ starterProject ? "编写脚本" : "先建项目再写脚本" }}
+                </div>
+                <ChevronRight />
+              </button>
+              <button
+                @click="
+                  recentBoard
+                    ? router.push('/board/' + recentBoard.id + '?play=1')
+                    : (guide = true)
+                "
+              >
+                <b><Film /></b>
+                <div>
+                  <small>{{
+                    recentBoard ? "03　" + recentBoard.name : "03　入门"
+                  }}</small
+                  >{{ recentBoard ? "预览动态分镜" : "认识工作空间" }}
                 </div>
                 <ChevronRight />
               </button>

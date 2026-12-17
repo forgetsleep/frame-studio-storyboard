@@ -9,6 +9,7 @@ import Library from "./components/assets/Library.vue";
 import { computed, ref, onUnmounted, watch, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import {
+  Share2,
   Download,
   LayoutGrid,
   Table2,
@@ -55,7 +56,9 @@ const shots = computed(() => a.shots),
     ),
   ),
   shot = computed(() => shots.value[index.value]);
-const total = computed(() => a.shots.reduce((t, s) => t + Number(s.sec), 0));
+const total = computed(
+  () => a.shots.reduce((t, s) => t + Math.round(s.sec * 100), 0) / 100,
+);
 const time = (t: number) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const icons = {
@@ -72,17 +75,20 @@ const icons = {
 };
 import ReviewWorkspace from "./review/ReviewWorkspace.vue";
 import { provideDiscussion } from "./review/useDiscussion";
-const { counts: commentCounts } = provideDiscussion(a.id);
+const { counts: commentCounts } = provideDiscussion(a.id, undefined, a);
 const inspector = ref(true),
   toolTab = ref(0);
 const reviewTarget = ref(""),
   activityTab = ref(false);
-function enterReview(target = "", activity = false) {
+const shareTab = ref(false);
+function enterReview(target = "", activity = false, share = false) {
+  shareTab.value = share;
   if (panel.value === 2) return;
   reviewTarget.value = target;
   activityTab.value = activity;
   panel.value = -1;
   selection.value = false;
+  chosen.value = [];
   more.value = "";
   review.value = true;
 }
@@ -106,6 +112,22 @@ const panel = ref(-1),
   more = ref(""),
   drag = ref(""),
   undo = ref<string[]>([]);
+const viewMenu = ref<HTMLElement>();
+const showNotes = ref(true),
+  showGenerator = ref(true),
+  showRevisions = ref(true);
+const lastPanel = ref(0);
+watch(panel, (v) => {
+  if (v >= 0 && v !== 2) lastPanel.value = v;
+});
+function openView() {
+  const menu = viewMenu.value!;
+  const box = menu.previousElementSibling!.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(innerWidth - 254, box.left)) + "px";
+  menu.style.top =
+    Math.max(8, Math.min(innerHeight - 246, box.bottom + 6)) + "px";
+  menu.togglePopover();
+}
 const locked = computed(() => panel.value === 2 || review.value);
 function resetEditing() {
   editing.value = more.value = drag.value = "";
@@ -160,6 +182,7 @@ function change(s: Shot, k: keyof typeof fields, val: string) {
   store.touch(a);
 }
 function add(i: number, s?: Shot) {
+  if (locked.value) return;
   save();
   const n = s
     ? { ...JSON.parse(JSON.stringify(s)), id: id(), comments: [] }
@@ -167,6 +190,11 @@ function add(i: number, s?: Shot) {
   a.shots.splice(i, 0, n);
   a.selected = n.id;
   store.touch(a, "新增镜头");
+  nextTick(() =>
+    document
+      .querySelectorAll(".board .frame")
+      [i]?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+  );
 }
 function remove(ids: string[]) {
   if (locked.value || !confirm("删除选中的 " + ids.length + " 个镜头？"))
@@ -187,6 +215,8 @@ function drop(i: number) {
   store.touch(a, "调整镜序");
 }
 function focus(s: Shot) {
+  elements.value = false;
+  toolTab.value = 0;
   if (panel.value === 2) return;
   a.selected = s.id;
   mode.value = "编辑器";
@@ -283,6 +313,7 @@ import Version from "./Version.vue";
 import Comments from "./Comments.vue";
 import type { Note } from "./review/useDiscussion";
 const previewComments = ref<InstanceType<typeof Comments>>();
+const movie = ref<InstanceType<typeof Movie>>();
 const previewPanel = ref(true);
 const previewFields = {
   title: "镜头标题",
@@ -412,6 +443,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
     :doc="a"
     :initial="reviewTarget"
     :activity="activityTab"
+    :sharing="shareTab"
     @edit="review = false"
     @locate="playNote"
   />
@@ -421,12 +453,17 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         <div class="row">
           <button class="mobile" @click="$emit('nav')"><PanelLeft /></button>
           <div class="grow">
-            <router-link :to="'/project/' + project.id"
-              >我的工作空间　/　{{ project.name }}　/　分镜</router-link
-            >
+            <nav class="trail">
+              <router-link to="/0">我的工作空间</router-link> /
+              <router-link :to="'/project/' + project.id">{{
+                project.name
+              }}</router-link>
+              / 分镜
+            </nav>
             <div class="row">
               <input
                 class="title"
+                aria-label="分镜名称"
                 v-model="a.name"
                 :readonly="locked"
                 @change="store.touch(a)"
@@ -437,6 +474,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                 :disabled="locked"
               /><select
                 v-model="a.status"
+                aria-label="分镜状态"
+                :data-status="a.status"
                 :disabled="locked"
                 @change="store.touch(a)"
               >
@@ -455,6 +494,22 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             @click="restore()"
           >
             <Undo2 />
+          </button>
+          <Transfer
+            :doc="a"
+            :video="!locked"
+            @movie="
+              mode = '动态分镜';
+              nextTick(() => movie?.open());
+            "
+          />
+          <button
+            title="分享设置"
+            class="shareBoard"
+            :disabled="locked"
+            @click="enterReview('', false, true)"
+          >
+            <Share2 /><span>分享</span>
           </button>
           <div class="row toggle">
             <button :class="{ active: !review }" @click="review = false">
@@ -478,17 +533,67 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           </button>
         </div>
         <div class="row scale" v-if="!table">
-          <button @click="cols = Math.min(6, cols + 1)"><Minus /></button
+          <button
+            title="缩小画面"
+            :disabled="cols === 6"
+            @click="cols = Math.min(6, cols + 1)"
+          >
+            <Minus /></button
           ><input
             type="range"
             min="2"
             max="6"
             v-model.number="cols"
+            aria-label="网格列数"
             dir="rtl"
-          /><button @click="cols = Math.max(2, cols - 1)"><Plus /></button>
+          /><button
+            title="放大画面"
+            :disabled="cols === 2"
+            @click="cols = Math.max(2, cols - 1)"
+          >
+            <Plus />
+          </button>
         </div>
-        <button title="显示选项" @click="panel = 4"><Eye /></button
-        ><button
+        <button title="显示选项" :disabled="locked" @click="openView">
+          <Eye />
+        </button>
+        <div class="viewOptions" ref="viewMenu" popover>
+          <strong>显示选项</strong>
+          <template v-if="!table">
+            <label
+              >画面提示词<input type="checkbox" v-model="showGenerator"
+            /></label>
+            <label
+              >脚本与镜头信息<input type="checkbox" v-model="showNotes"
+            /></label>
+            <label
+              >图片版本与锁定<input type="checkbox" v-model="showRevisions"
+            /></label>
+            <button
+              @click="
+                showNotes =
+                  showGenerator =
+                  showRevisions =
+                    !(showNotes || showGenerator || showRevisions)
+              "
+            >
+              {{
+                showNotes || showGenerator || showRevisions
+                  ? "只看画面"
+                  : "全部展开"
+              }}
+            </button>
+          </template>
+          <button
+            @click="
+              panel = 4;
+              viewMenu?.hidePopover();
+            "
+          >
+            <SlidersHorizontal />字段与顺序
+          </button>
+        </div>
+        <button
           :disabled="locked"
           :class="{ active: selection }"
           @click="
@@ -496,7 +601,9 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             chosen = [];
           "
         >
-          <CheckSquare />选择</button
+          <CheckSquare />{{ selection ? "取消选择" : "选择" }}</button
+        ><button v-if="selection" @click="chosen = shots.map((s) => s.id)">
+          全选</button
         ><button v-if="chosen.length" @click="remove(chosen)">
           删除 {{ chosen.length }}</button
         ><span class="grow" /><button
@@ -520,9 +627,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <p>⌘ S　保存当前稿 / 新图片修订</p>
           <button class="black" @click="help?.close()">关闭</button>
         </dialog>
-        <Transfer :doc="a" /><button title="AI 创作助手" @click="panel = 0">
-          <Bot />助手</button
-        ><button title="侧栏" @click="panel = panel < 0 ? 0 : -1">
+        <button title="AI 创作助手" @click="panel = 0"><Bot />助手</button
+        ><button title="侧栏" @click="panel = panel < 0 ? lastPanel : -1">
           <PanelRight />
         </button>
       </div>
@@ -533,6 +639,9 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         @review="enterReview"
         :doc="a"
         :table="table"
+        :notes="showNotes"
+        :generator="showGenerator"
+        :revisions="showRevisions"
         :cols="cols"
         :locked="locked"
         :icons="icons"
@@ -672,6 +781,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             </button>
           </div>
           <Movie
+            ref="movie"
             v-if="mode === '动态分镜' && !locked"
             :doc="a"
             :total="total"

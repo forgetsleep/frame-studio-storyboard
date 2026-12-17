@@ -1,0 +1,341 @@
+/* 6A 工作空间、分镜浏览和选择 */
+:root {
+  --paper: #f7f7f2;
+  --ink: #191918;
+  --focus-ring: #496cba;
+}
+body {
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+button:focus-visible,
+a:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.welcome .learn {
+  font-weight: 400;
+  color: #435e7d;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.steps button > div {
+  min-width: 0;
+}
+.steps small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.steps button {
+  border: 1px solid #162d4810;
+  border-radius: 8px;
+}
+.steps button:hover {
+  border-color: #b6c9dc;
+}
+.board {
+  container: board / inline-size;
+}
+.board header {
+  padding: 13px 20px;
+}
+.board .trail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #777771;
+  font-size: 12px;
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.board .trail a {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: inherit;
+}
+.trail a:hover {
+  color: #141412;
+  text-decoration: underline;
+}
+.board header .title {
+  font-weight: 600;
+  font-size: 17px;
+  max-width: 48%;
+  text-overflow: ellipsis;
+}
+.board header select[data-status] {
+  background: #efefeb;
+  border-radius: 20px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.board header select[data-status="审阅中"] {
+  background: #fff0d4;
+  color: #855617;
+}
+.board header select[data-status="已完成"] {
+  background: #e1f3e0;
+  color: #246c44;
+}
+.board header select[data-status="要求修改"] {
+  background: #fce6e0;
+  color: #963d30;
+}
+.board header .row > button[title="导出与恢复"],
+.shareBoard {
+  background: #f7f7f4;
+  border: 1px solid var(--line);
+  min-height: 35px;
+}
+.board .tools {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 6px;
+  padding: 9px 18px;
+}
+.board .tools > .switch,
+.board .scale {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 3px;
+  border-radius: 8px;
+}
+.board .tools .switch button,
+.board .scale button {
+  padding: 4px 9px;
+  min-height: 25px;
+}
+.board .tools .scale input {
+  width: clamp(52px, 8cqw, 124px);
+}
+.board .canvas {
+  padding: 18px;
+  container: film / inline-size;
+}
+.board .frames {
+  grid-template-columns: repeat(
+    min(var(--cols), var(--max-cols, 6)),
+    minmax(0, 1fr)
+  );
+  align-items: start;
+  gap: 24px 16px;
+}
+@container film (width < 1240px) {
+  .board .frames {
+    --max-cols: 5;
+  }
+}
+@container film (width < 1020px) {
+  .board .frames {
+    --max-cols: 4;
+  }
+}
+@container film (width < 800px) {
+  .board .frames {
+    --max-cols: 3;
+  }
+}
+@container film (width < 610px) {
+  .board .frames {
+    --max-cols: 2;
+  }
+}
+@container film (width < 420px) {
+  .board .frames {
+    --max-cols: 1;
+  }
+}
+.board .frames .data {
+  background: #fff;
+  border-radius: 6px;
+}
+.board .frames .data label {
+  padding: 7px 9px;
+  align-items: baseline;
+}
+.board .frames .data label:focus-within {
+  background: #f3f7ff;
+}
+.board .frames .data svg {
+  align-self: center;
+}
+.board .frames .data .title {
+  font-weight: 600;
+}
+.board .frames .revision button:first-child {
+  background: #faebdc;
+  color: #6c4419;
+  font-weight: 550;
+}
+.board .frames .revision button:hover:enabled {
+  background: #eee2ce;
+}
+.board .revision button {
+  min-width: 21px;
+}
+.board .frames .pic {
+  border-radius: 5px;
+}
+.board .frames .pic:focus-within .hover {
+  display: block;
+}
+.board .quickDesign,
+.board .captionRow {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  margin-top: 5px;
+  background: white;
+  border: 1px solid #e8e8e2;
+  border-radius: 6px;
+}
+.quickDesign span,
+.captionRow span {
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: left;
+}
+.board .quickDesign:hover {
+  background: #fff5e8;
+}
+.quickDesign svg:first-child {
+  color: #9b6c30;
+}
+.board .appendShot {
+  aspect-ratio: 16/9;
+  border: 1px dashed #c8c8bf;
+  background: #f0f0eb;
+  border-radius: 6px;
+  color: #62625b;
+  width: 100%;
+}
+.board .appendShot:hover {
+  background: white;
+  border-color: #808078;
+}
+.board .selectFrame {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  align-items: start;
+  justify-content: end;
+  background: #0001;
+  border-radius: inherit;
+  color: white;
+  font-size: 18px;
+}
+.board .selectFrame[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 3px #375ca7;
+  background: #21355755;
+}
+.choosing .pic .hover {
+  display: none;
+}
+.board .viewOptions {
+  margin: 0;
+  width: 246px;
+  max-width: 95vw;
+  max-height: 80dvh;
+  border: 1px solid #deded9;
+  padding: 13px;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 10px 32px #1313131c;
+  font-size: 13px;
+}
+.viewOptions label,
+.viewOptions button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 4px;
+  justify-content: space-between;
+}
+.viewOptions input {
+  accent-color: #191919;
+  width: 16px;
+  height: 16px;
+}
+.viewOptions button {
+  justify-content: flex-start;
+  border-top: 1px solid #efefeb;
+  border-radius: 0;
+}
+@container board (width < 980px) {
+  .board .tools {
+    gap: 3px;
+    padding: 7px 10px;
+  }
+  .board .tools > button:has(svg),
+  .board .toggle button,
+  .shareBoard {
+    font-size: 0;
+    gap: 0;
+    padding: 7px;
+  }
+  .board .tools > button.soft,
+  .board .tools > button.active {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .board .tools > button[title="快捷键"] {
+    font-size: 14px;
+  }
+  .board .shareBoard span {
+    display: none;
+  }
+  .board .tools .scale input {
+    width: 58px;
+  }
+}
+@container board (width < 690px) {
+  .board header {
+    padding: 8px 10px;
+  }
+  .board header > .row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .board header .grow {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  .board header .grow .row {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .board .tools .scale {
+    display: none;
+  }
+  .board .canvas {
+    padding: 12px;
+  }
+  .board .tools > button:has(svg) {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .board .tools .switch button {
+    font-size: 12px;
+  }
+  .board .tools > .grow {
+    display: none;
+  }
+  .board .toggle button {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .board .toggle {
+    margin-left: auto;
+  }
+}

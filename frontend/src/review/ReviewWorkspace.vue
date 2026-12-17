@@ -12,6 +12,11 @@ import {
   Pencil,
   Activity,
   Share2,
+  Mic,
+  Activity as ActionIcon,
+  Video,
+  User,
+  Headphones,
   Clock3,
   Image,
 } from "lucide-vue-next";
@@ -30,17 +35,19 @@ const {
   external = false,
   readonly = false,
   activity = false,
+  sharing = false,
 } = defineProps<{
   doc: Doc;
   initial?: string;
   external?: boolean;
   readonly?: boolean;
   activity?: boolean;
+  sharing?: boolean;
 }>();
 const emit = defineEmits<{ edit: []; locate: [shot: string, time: number] }>();
 const { feed, path, error, refresh } = useDiscussion();
 const selected = ref(initial),
-  tab = ref(activity ? "活动" : "评论"),
+  tab = ref(sharing ? "分享设置" : activity ? "活动" : "评论"),
   menu = ref(false),
   cols = ref(3),
   zoom = ref(1);
@@ -65,6 +72,14 @@ const info = computed(() =>
     ]),
   ].filter((k) => k !== "title" && !doc.hidden.includes(k) && shot.value?.[k]),
 );
+const detailIcons = {
+  voice: Mic,
+  desc: ActionIcon,
+  size: Video,
+  cast: User,
+  sound: Headphones,
+};
+const detailKeys = Object.keys(detailIcons) as (keyof typeof detailIcons)[];
 const number = (id: string) => doc.shots.findIndex((s) => s.id === id) + 1;
 const label = (id: string) =>
   id ? (number(id) ? "镜头 " + number(id) : "已移除镜头") : "整个分镜";
@@ -88,6 +103,9 @@ function pick(id = "", note?: Note) {
   zoom.value = 1;
   if (note) nextTick(() => comments.value?.reveal(note.id));
 }
+const excerpts = computed(
+  () => new Map(feed.value?.comments.map((c) => [c.id, c.text?.slice(0, 100)])),
+);
 function eventTarget(id: string, commentId?: string) {
   pick(
     id,
@@ -208,13 +226,15 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             ><b class="grow">{{ s.title || "未命名镜头" }}</b
             ><small v-if="s.sec">{{ s.sec }} 秒</small>
           </button>
-          <p>
-            {{
-              (!doc.hidden.includes("desc") && s.desc) ||
-              (!doc.hidden.includes("voice") && s.voice) ||
-              ""
-            }}
-          </p>
+          <div class="reviewFacts">
+            <template v-for="k in detailKeys" :key="k">
+              <div v-if="!doc.hidden.includes(k) && s[k]" :title="fields[k]">
+                <component :is="detailIcons[k]" /><span :class="k">{{
+                  s[k]
+                }}</span>
+              </div>
+            </template>
+          </div>
         </div>
         <p v-if="!doc.shots.length">这份分镜还没有镜头</p>
       </div>
@@ -295,6 +315,11 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <ActorLine :actor="e" /><span
             >{{ e.action }} · {{ e.shotId ? label(e.shotId) : doc.name }}</span
           >
+          <span
+            v-if="e.commentId && excerpts.get(e.commentId)"
+            class="excerpt"
+            >{{ excerpts.get(e.commentId) }}</span
+          >
         </button>
         <p v-if="!feed?.events.length">暂无活动</p>
       </div>
@@ -349,9 +374,15 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   flex: none;
 }
 .switcher {
-  background: #efefec;
+  background: #171717;
+  color: white;
   border-radius: 9px;
   padding: 3px;
+}
+.switcher button:hover,
+.switcher .chosen {
+  color: #171717;
+  background: white;
 }
 .chosen,
 .close-shot,
@@ -381,8 +412,9 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   min-width: 0;
   background: white;
   border: 1px solid #e6e6e0;
-  padding: 8px;
-  border-radius: 11px;
+  padding: 0 0 8px;
+  overflow: hidden;
+  border-radius: 7px;
   box-shadow: 0 1px 2px #28291308;
 }
 .review-card.selected {
@@ -411,7 +443,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   width: 100%;
   justify-content: flex-start;
   text-align: left;
-  padding: 10px 4px 5px;
+  padding: 10px;
 }
 .card-title span {
   color: #868780;
@@ -422,15 +454,34 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.review-card p {
-  margin: 3px 4px 7px;
-  color: #6c6d66;
+.reviewFacts {
+  padding: 0 10px;
   font-size: 12px;
+}
+.reviewFacts div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+}
+.reviewFacts svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+}
+.reviewFacts .size,
+.reviewFacts .cast {
+  border-radius: 14px;
+  padding: 1px 8px;
+  background: #e2edfa;
+  color: #27577e;
+}
+.reviewFacts .cast {
+  background: #e1f0e0;
+  color: #316b38;
 }
 .large-view {
   height: 100%;
@@ -542,6 +593,14 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   padding: 14px 5px;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+.events button .excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #63655f;
+  font-size: 13px;
 }
 .events button > span {
   display: block;

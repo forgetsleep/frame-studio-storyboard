@@ -94,6 +94,7 @@ async function run() {
     job = undefined;
   }
 }
+defineExpose({ open });
 </script>
 <template>
   <button

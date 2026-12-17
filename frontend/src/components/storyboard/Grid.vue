@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, type Component } from "vue";
 import {
+  Sparkles,
   ImagePlus,
   Ellipsis,
   MessageCircle,
@@ -23,6 +24,9 @@ import { useStudio } from "../../store";
 const { doc: a } = defineProps<{
   doc: Doc;
   table: boolean;
+  notes: boolean;
+  generator: boolean;
+  revisions: boolean;
   cols: number;
   locked: boolean;
   icons: Record<string, Component>;
@@ -45,7 +49,7 @@ const keys = computed(() => a.order.filter((k) => !a.hidden.includes(k)));
 const img = (s: Shot) => s.images[s.rev];
 </script>
 <template>
-  <div class="canvas">
+  <div class="canvas" :class="{ choosing: selection }">
     <section
       :inert="panel === 2"
       :class="table ? 'sheet' : 'frames'"
@@ -81,7 +85,20 @@ const img = (s: Shot) => s.images[s.rev];
         "
       >
         <span v-if="table">{{ i + 1 }}</span>
-        <div class="pic" @dblclick="focus(s)">
+        <div class="pic" @dblclick="if (!selection) focus(s);">
+          <button
+            class="selectFrame"
+            v-if="selection"
+            :aria-pressed="chosen.includes(s.id)"
+            :aria-label="'选择镜头 ' + (i + 1)"
+            @click="
+              chosen = chosen.includes(s.id)
+                ? chosen.filter((id) => id !== s.id)
+                : [...chosen, s.id]
+            "
+          >
+            {{ chosen.includes(s.id) ? "✓" : "" }}
+          </button>
           <img v-if="img(s)" :src="src(img(s))" draggable="false" /><button
             v-else
             @click="
@@ -150,10 +167,15 @@ const img = (s: Shot) => s.images[s.rev];
             >
           </div>
         </div>
-        <div v-if="!table" class="row revision">
-          <button :disabled="locked" @click="panel = 3">
+        <div v-if="!table && revisions" class="row revision">
+          <button
+            title="从素材库选择画面"
+            :disabled="locked || s.locked"
+            @click="panel = 3"
+          >
             <ImagePlus />图像</button
           ><button
+            title="上一图片修订"
             :disabled="locked || s.locked || !s.rev"
             @click="
               s.rev--;
@@ -163,6 +185,7 @@ const img = (s: Shot) => s.images[s.rev];
             <ChevronLeft /></button
           >{{ s.images.length ? s.rev + 1 : 0 }} / {{ s.images.length
           }}<button
+            title="下一图片修订"
             :disabled="locked || s.locked || s.rev >= s.images.length - 1"
             @click="
               s.rev++;
@@ -171,6 +194,7 @@ const img = (s: Shot) => s.images[s.rev];
           >
             <ChevronRight /></button
           ><button
+            :title="s.locked ? '解锁画面' : '锁定画面'"
             :disabled="locked"
             @click="
               s.locked = !s.locked;
@@ -180,7 +204,12 @@ const img = (s: Shot) => s.images[s.rev];
             <Lock v-if="s.locked" /><Unlock v-else />
           </button>
         </div>
-        <div class="data" @focusout="editing = ''">
+        <div v-if="!table && !notes" class="captionRow">
+          <b>{{ i + 1 }}</b
+          ><span>{{ s.title || "未命名镜头" }}</span
+          ><small>{{ s.sec }} 秒</small>
+        </div>
+        <div v-if="notes || table" class="data" @focusout="editing = ''">
           <label v-for="k in keys" :key="k" :title="fields[k]"
             ><template v-if="!table"
               ><span v-if="k === 'title'">{{ i + 1 }}.</span
@@ -210,7 +239,26 @@ const img = (s: Shot) => s.images[s.rev];
             /><span v-if="k === 'sec'">秒</span></label
           >
         </div>
+        <button
+          v-if="!table && generator && !selection"
+          class="quickDesign"
+          :disabled="locked"
+          :title="s.prompt || '打开画面设计，编辑提示词和参考图'"
+          @click.stop="focus(s)"
+        >
+          <Sparkles /><span>{{
+            s.prompt || "画面设计 · " + (s.style || "编辑提示词")
+          }}</span
+          ><ChevronRight />
+        </button>
       </article>
+      <button
+        v-if="!table && !locked && !selection"
+        class="appendShot"
+        @click="add(shots.length)"
+      >
+        <Plus />新建下一镜
+      </button>
     </section>
   </div>
 </template>

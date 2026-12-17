@@ -7,7 +7,12 @@ import { type Doc } from "../service";
 import { collect, bundle, restore } from "../services/backup";
 import { storyboard, pictures, csv } from "../services/export";
 import { download, notify } from "../storage/media";
-const { doc, parent } = defineProps<{ doc?: Doc; parent?: string }>();
+const emit = defineEmits<{ movie: [] }>();
+const { doc, parent, video } = defineProps<{
+  doc?: Doc;
+  parent?: string;
+  video?: boolean;
+}>();
 const store = useStudio(),
   router = useRouter(),
   busy = ref(false),
@@ -67,6 +72,17 @@ async function transfer(i: number, file?: File) {
           <strong class="grow">导出与恢复</strong
           ><button @click="dialog?.close()"><X /></button>
         </div>
+        <button
+          v-if="video"
+          class="black"
+          :disabled="busy"
+          @click="
+            dialog?.close();
+            emit('movie');
+          "
+        >
+          <Download />导出动态分镜视频
+        </button>
         <small v-if="busy">正在处理…</small>
         <button
           v-if="doc || parent"

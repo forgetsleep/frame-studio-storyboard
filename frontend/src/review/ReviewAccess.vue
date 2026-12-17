@@ -45,7 +45,10 @@ async function copy() {
 }
 </script>
 <template>
-  <div :class="{ access: !activityOnly }">
+  <p v-if="demo && !activityOnly" style="padding: 20px">
+    当前为本地演示。请在正式工作空间打开分镜，设置客户链接和审阅权限。
+  </p>
+  <div v-else :class="{ access: !activityOnly }">
     <ShareLinks
       v-if="!demo && !external && (feed?.owner || leader())"
       :key="doc.id"

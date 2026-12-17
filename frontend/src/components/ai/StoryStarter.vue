@@ -25,7 +25,11 @@ import {
   type Brief,
 } from "../../services/storyStarter";
 import { options, request, providers } from "../../services/ai";
-const props = defineProps<{ projectId: string; scriptText?: string }>();
+const props = defineProps<{
+  projectId: string;
+  welcomeName?: string;
+  scriptText?: string;
+}>();
 const store = useStudio(),
   router = useRouter();
 const modal = ref<HTMLDialogElement>(),
@@ -255,7 +259,18 @@ async function save() {
 }
 </script>
 <template>
-  <button class="soft starter" @click="show"><Sparkles />AI 分镜</button>
+  <button
+    v-if="welcomeName"
+    @click="show"
+    :title="'在「' + welcomeName + '」中创建分镜'"
+  >
+    <b><Sparkles /></b>
+    <div>
+      <small>01　{{ welcomeName }}</small
+      >一句话生成分镜
+    </div>
+  </button>
+  <button v-else class="soft starter" @click="show"><Sparkles />AI 分镜</button>
   <Teleport to="body"
     ><dialog
       ref="modal"

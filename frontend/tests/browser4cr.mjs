@@ -198,7 +198,7 @@ try {
     );
     await snap("02-镜头评论常驻角标");
     await el(".note-badge").nth(2).click();
-    await el(".shot-copy").filter({ hasText: "穿过隧道" }).waitFor();
+    await el(".review-side .shot-copy").filter({ hasText: "穿过隧道" }).waitFor();
     await owner.keyboard.press("Escape");
     await el(".group-name").nth(4).waitFor();
     await snap("01-全部分镜审阅");
@@ -245,9 +245,9 @@ try {
     await snap("05-镜头选择下拉菜单");
     await el(".shot-options button").nth(5).click();
     await click("[title=上一镜]");
-    assert.match(await el(".shot-copy").innerText(), /灯塔/);
+    assert.match(await el(".review-side .shot-copy").innerText(), /灯塔/);
     await owner.keyboard.press("ArrowRight");
-    assert.match(await el(".shot-copy").innerText(), /穿过隧道/);
+    assert.match(await el(".review-side .shot-copy").innerText(), /穿过隧道/);
     await snap("06-评论身份与角色");
     await el(".compose textarea").fill("第五镜草稿");
     await owner.keyboard.press("ArrowLeft");
@@ -277,7 +277,7 @@ try {
     await owner
       .locator(".events button")
       .first()
-      .filter({ hasText: "王明" })
+      .filter({ hasText: "王明" }).filter({hasText:"追加意见"})
       .waitFor();
     await owner.locator(".events button").first().click();
     await owner.locator(".flash").filter({ hasText: "追加意见" }).waitFor();

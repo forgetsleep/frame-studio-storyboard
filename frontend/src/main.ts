@@ -5,6 +5,7 @@ import SharedReview from "./review/SharedReview.vue";
 import App from "./App.vue";
 import Session from "./Session.vue";
 import "./style.css";
+import "./workspace.css";
 import Invite from "./Invite.vue";
 import { invitation } from "./api/invitation";
 import { canLeave } from "./api/spaces";

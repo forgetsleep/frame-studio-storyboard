@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { demo } from "./api/client";
 import { computed, nextTick, ref, watch } from "vue";
 import {
   Download,
@@ -174,7 +175,13 @@ async function download() {
       <slot />
       <strong v-if="shot" class="detail-count">评论 · {{ count }}</strong>
       <p v-if="!count" class="empty">
-        {{ feed ? "暂无符合条件的评论" : "正在读取评论…" }}
+        {{
+          feed || demo
+            ? "暂无符合条件的评论"
+            : error
+              ? "评论暂时不可用"
+              : "正在读取评论…"
+        }}
       </p>
       <section v-for="g in groups" :key="g.id">
         <div v-if="!shot" class="row group-name">
@@ -226,7 +233,8 @@ async function download() {
             <button v-if="c.offset != null" @click="go(c)">
               <Clock3 />+{{ stamp(c.offset) }}
             </button>
-            <button @click="begin(c)">回复</button><span class="grow" />
+            <button v-if="!demo" @click="begin(c)">回复</button
+            ><span class="grow" />
             <button
               :class="{ done: c.done }"
               :disabled="!feed?.internal && !mine(c)"
@@ -244,7 +252,11 @@ async function download() {
     <small v-if="offset != null"
       >镜内 +{{ stamp(offset) }} · 输入时暂停播放</small
     >
+    <small v-if="demo" style="padding: 12px"
+      >本地预览可查看示例评论，登录正式工作空间后可参与讨论。</small
+    >
     <CommentComposer
+      v-else
       ref="composer"
       :target="shot?.id || ''"
       :number="number"

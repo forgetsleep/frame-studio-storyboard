@@ -10,7 +10,7 @@ import {
 import { api, ApiError, demo } from "../api/client";
 import { user } from "../api/auth";
 import { workspaceId, pending, failed } from "../api/workspace";
-import type { Doc } from "../service";
+import type { Doc, Feedback } from "../service";
 
 export type Actor = {
   avatar?: string;
@@ -42,7 +42,11 @@ type Feed = {
 export const totals = reactive<Record<string, number>>({});
 const key: InjectionKey<ReturnType<typeof provideDiscussion>> = Symbol();
 export const useDiscussion = () => inject(key)!;
-export function provideDiscussion(id: string, sharedSpace?: string) {
+export function provideDiscussion(
+  id: string,
+  sharedSpace?: string,
+  local?: Doc,
+) {
   const space = sharedSpace || (!demo ? workspaceId() : "");
   const path = "/frame/reviews/" + space + "/" + id;
   const link =
@@ -56,7 +60,29 @@ export function provideDiscussion(id: string, sharedSpace?: string) {
     shared = ref<Doc>(),
     error = ref(""),
     now = ref(Date.now());
-  const notes = computed(() => feed.value?.comments || []);
+  const notes = computed<Note[]>(() => {
+    if (!demo || !local) return feed.value?.comments || [];
+    return [{ id: "", comments: local.comments }, ...local.shots].flatMap((s) =>
+      s.comments.map((item, i) => {
+        const c: Feedback =
+          typeof item === "string"
+            ? { text: item, done: false, offset: null }
+            : item;
+        return {
+          id: c.id || s.id + "-local-" + i,
+          shotId: s.id,
+          text: c.text,
+          name: "示例评论",
+          job: "本地预览",
+          authorId: "",
+          createdAt: c.createdAt || 0,
+          offset: c.offset ?? null,
+          team: false,
+          done: !!c.done,
+        };
+      }),
+    );
+  });
   const counts = computed(() => {
     const map = new Map<string, number>();
     for (const n of notes.value)
@@ -81,7 +107,7 @@ export function provideDiscussion(id: string, sharedSpace?: string) {
     loading = false;
   async function refresh() {
     if (demo) {
-      error.value = "请登录正式工作空间使用审阅";
+      error.value = local ? "" : "请登录正式工作空间使用审阅";
       return;
     }
     const turn = ++request;
@@ -129,6 +155,7 @@ export function provideDiscussion(id: string, sharedSpace?: string) {
   });
   void refresh();
   async function change(body: object) {
+    if (demo) throw Error("请登录正式工作空间使用审阅");
     if (!sharedSpace && pending.value) {
       for (let i = 0; i < 100 && pending.value && !failed.value; i++)
         await new Promise((r) => setTimeout(r, 50));
