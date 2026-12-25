@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { collaborative, availableStatuses } from "./api/creationMode";
+import StudioHub from "./components/workspace/StudioHub.vue";
+import {Star,CheckCircle2} from "lucide-vue-next";
 import StoryStarter from "./components/ai/StoryStarter.vue";
 import Transfer from "./components/Transfer.vue";
 import { src, message } from "./storage/media";
 import Library from "./components/assets/Library.vue";
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   House,
@@ -43,6 +46,7 @@ const unreadCount = ref(0);
 import Board from "./Board.vue";
 import { demo } from "./api/client";
 import { status, failed, schedule, pending } from "./api/workspace";
+import { isStarred, toggleStar } from "./api/stars";
 import AccountPanel from "./AccountPanel.vue";
 import { user } from "./api/auth";
 import SpaceTools from "./SpaceTools.vue";
@@ -56,6 +60,13 @@ import {
   outdated,
   canLeave,
 } from "./api/spaces";
+import { ChevronLeft } from "lucide-vue-next"
+import { useProjectCards, coverFallback } from "./components/workspace/projectCards"
+import "./home.css"
+import PersonalStart from "./components/workspace/PersonalStart.vue";
+import TeamStart from "./components/workspace/TeamStart.vue";
+const integratedDemo = demo && import.meta.env.VITE_STUDIO_6B === "1";
+const teamPreview = integratedDemo && import.meta.env.VITE_TEAM_PREVIEW === "1";
 const participants = ref<string[]>([]);
 const description = ref(""),
   leader = ref("");
@@ -70,18 +81,21 @@ const projectOf = (id: string) => d.projects.find((p) => p.id === id);
 const myAvatar = computed(
   () => roster.value.find((m) => m.id === user.value?.id)?.avatar,
 );
+import ModelCenter from "./components/ai/ModelCenter.vue";
+const modelCenter=ref(false);
 const accountOpen = ref(false);
 const store = useStudio(),
   d = store.d,
   route = useRoute(),
   router = useRouter();
-const nav = [
+const displayView = computed(() => !collaborative.value && d.view === 1 ? 0 : d.view);
+const nav = computed(() => [
     "首页",
     "素材",
-    "动态",
-    team.value ? "团队成员" : "收到的邀请",
+    "通知",
+    team.value || teamPreview ? "团队成员" : "收到的邀请",
     "归档",
-  ],
+  ]),
   icons = [House, Images, Activity, Users, Archive],
   types = ["全部", "分镜", "脚本"],
   views = ["网格", "看板", "列表"];
@@ -103,6 +117,32 @@ const current = computed(() =>
 const page = computed(() =>
   current.value ? 0 : Number(route.params.page) || 0,
 );
+const hubView=computed(()=>{const v=String(route.query.view||"home");return ["list","stars","documents"].includes(v)||(v==="tasks"&&team.value)?v:"home"})
+const hub=computed(()=>!demo&&!page.value&&!current.value&&!query.value&&hubView.value!=="documents")
+const homeLayout = computed(() => !demo && !doc.value && !page.value)
+const overviewLayout = computed(() => !demo && !doc.value && !page.value)
+const activeProjects = computed(() => d.projects.filter(p => !ancestors(p.id).some(a => a.archived)))
+const recent = useProjectCards(() => homeLayout.value ? activeProjects.value : [])
+const searchField = ref<HTMLInputElement>()
+function toggleSearch() {
+  search.value = !search.value
+  query.value = ""
+  if (search.value) nextTick(() => searchField.value?.focus())
+}
+function shortcut(e: KeyboardEvent) {
+  if (!homeLayout.value || current.value || dialog.value) return
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault()
+    if (!search.value) toggleSearch()
+    else searchField.value?.focus()
+  }
+}
+onMounted(() => window.addEventListener("keydown", shortcut))
+onUnmounted(() => window.removeEventListener("keydown", shortcut))
+const projectMeta=ref({platform:"",seconds:30 as number|"",deadline:"",coverPreset:undefined as number|undefined})
+const method=ref("从想法开始"), scriptBody=ref("")
+function showHub(view:string){drawer.value=false;query.value="";router.push({path:"/0",query:{view}})}
+const projectAssistant = ref(false);
 const collapsed = ref(false),
   drawer = ref(false),
   closed = ref<string[]>([]),
@@ -119,6 +159,7 @@ const collapsed = ref(false),
 watch(
   () => route.fullPath,
   () => {
+    projectAssistant.value = false;
     drawer.value = menu.value = search.value = review.value = false;
     query.value = note.value = "";
     tab.value = 0;
@@ -145,6 +186,21 @@ function ancestors(id = "") {
   }
   return result;
 }
+const folderOrder = ref("最近更新");
+const activityByFolder = computed(() => {
+  const map = new Map<string, {count:number, time:number}>();
+  for (const doc of d.docs) {
+    const path = ancestors(doc.parent);
+    if (path.some(folder => folder.archived)) continue;
+    for (const folder of path) {
+      const item = map.get(folder.id) || {count:0, time:folder.time};
+      item.count++;
+      item.time = Math.max(item.time, doc.time);
+      map.set(folder.id,item);
+    }
+  }
+  return map;
+});
 const projects = computed(() =>
   (page.value === 4
     ? d.projects.filter((p) => p.archived)
@@ -153,7 +209,9 @@ const projects = computed(() =>
       : children(current.value?.id)
   )
     .filter((p) => p.name.includes(query.value))
-    .sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite)),
+    .sort((a, b) => Number(isStarred(b)) - Number(isStarred(a)) ||
+      (folderOrder.value === "名称" ? a.name.localeCompare(b.name,"zh") :
+        (activityByFolder.value.get(b.id)?.time ?? b.time) - (activityByFolder.value.get(a.id)?.time ?? a.time))),
 );
 const docs = computed(() =>
   d.docs
@@ -172,7 +230,7 @@ const docs = computed(() =>
           : b.time - a.time,
     ),
 );
-const recentBoard = computed(
+const editableBoards = computed(
   () =>
     d.docs
       .filter(
@@ -183,8 +241,9 @@ const recentBoard = computed(
           rights(projectOf(doc.parent)).edit &&
           !ancestors(doc.parent).some((p) => p.archived),
       )
-      .sort((a, b) => b.time - a.time)[0],
+      .sort((a, b) => b.time - a.time),
 );
+const recentBoard = computed(() => editableBoards.value[0]);
 const starterProject = computed(
   () =>
     projectOf(recentBoard.value?.parent) ||
@@ -217,17 +276,19 @@ const open = (a: Doc) =>
   router.push("/" + (a.type === "分镜" ? "board" : "script") + "/" + a.id);
 function start(t: string) {
   menu.value = false;
+  projectMeta.value={platform:"抖音",seconds:30,deadline:"",coverPreset:undefined}
+  method.value="从想法开始";scriptBody.value=""
   participants.value = [];
   leader.value = user.value?.id || "";
   description.value = "";
   modal.value = t;
   name.value = "";
-  parent.value =
-    current.value?.id ||
-    (t === "项目" ? "" : children().find((p) => rights(p).edit)?.id || "");
+  parent.value = t === "项目" ? "" : current.value?.id || children().find((p) => rights(p).edit)?.id || "";
 }
 function editProject() {
   if (!current.value) return;
+  const a=current.value
+  projectMeta.value={platform:a.platform||"",seconds:a.seconds??"",deadline:a.deadline||"",coverPreset:a.coverPreset}
   modal.value = "编辑项目";
   name.value = current.value.name;
   parent.value = current.value.parent;
@@ -253,7 +314,9 @@ function removeProject() {
 function create() {
   if (modal.value === "编辑项目" && current.value && name.value.trim()) {
     if (ancestors(parent.value).some((a) => a.id === current.value!.id)) return;
-    Object.assign(current.value, {
+    Object.assign(current.value, { ...projectMeta.value,
+      platform:projectMeta.value.platform||undefined,seconds:projectMeta.value.seconds||undefined,
+      deadline:projectMeta.value.deadline||undefined,
       name: name.value.trim(),
       parent: parent.value,
       time: Date.now(),
@@ -266,13 +329,23 @@ function create() {
   if (parent.value && !rights(projectOf(parent.value)).edit) return;
   if (modal.value === "项目") {
     const p = project(name.value, parent.value);
-    p.brief = description.value;
+    if(!demo && method.value==="导入脚本"&&!scriptBody.value.trim())return
+    // 10.2：时长留空按 30 秒，不再强制填写
+    if(!demo) Object.assign(p,{...projectMeta.value,seconds:projectMeta.value.seconds||30})
+    p.brief = description.value || (method.value==="导入脚本" ? scriptBody.value.trim().replace(/\s+/g," ").slice(0,500) : "");
     p.leaderId = leader.value;
     p.creatorId = user.value?.id || "";
     p.participantIds = [
       ...new Set([p.creatorId, p.leaderId, ...participants.value]),
     ];
     d.projects.unshift(p);
+    if(!demo && method.value!=="从想法开始"){
+      const script=method.value==="导入脚本"
+      const a=documentOf(p.name+(script?" · 脚本":" · 分镜"),p.id,script?"脚本":"分镜",script?[]:[blank()])
+      if(script)a.body=scriptBody.value.trim()
+      if(team.value)a.assignment={owner:p.leaderId,reviewer:"",due:p.deadline||""}
+      d.docs.unshift(a)
+    }
     closed.value = [];
     router.push("/project/" + p.id);
   } else {
@@ -306,6 +379,15 @@ function reloadConflict() {
 }
 function archive(id: string) {
   const p = d.projects.find((a) => a.id === id)!;
+  // 10.2：归档/恢复先确认，避免误点把在用项目归档为只读
+  if (
+    !confirm(
+      p.archived
+        ? "确定恢复「" + p.name + "」吗？恢复后重新出现在项目列表。"
+        : "确定归档「" + p.name + "」吗？归档后项目变为只读，可在「已归档项目」中恢复。",
+    )
+  )
+    return;
   p.archived = !p.archived;
   store.log((p.archived ? "归档" : "恢复") + " · " + p.name);
   router.push("/0");
@@ -338,7 +420,7 @@ function archive(id: string) {
       </button>
     </div></Teleport
   >
-  <div class="shell" @click="menu = false">
+  <div class="shell" :class="{ homeLayout }" @click="menu = false">
     <div
       v-if="demo || status"
       class="sync-state"
@@ -356,6 +438,7 @@ function archive(id: string) {
       }}</span>
       <button :disabled="pending" @click="refreshTeamPage">刷新查看</button>
     </div>
+    <ModelCenter v-if="modelCenter" @close="modelCenter=false"/>
     <SpaceTools v-if="active" />
     <AccountPanel
       v-if="accountOpen"
@@ -371,12 +454,12 @@ function archive(id: string) {
         @click="doc ? (drawer = !drawer) : (collapsed = !collapsed)"
       >
         <PanelLeft /></button
-      ><button title="动态" @click="router.push('/2')">
+      ><button v-if="doc" title="通知" @click="router.push('/2')">
         <Inbox /><b v-if="team && unreadCount">{{ unreadCount }}</b>
       </button>
       <div class="grow" />
       <footer aria-label="帮助与本地账户">
-        <button title="帮助" @click="guide = true"><HelpCircle /></button
+        <button v-if="!demo && !(hub && hubView === 'home')" title="AI 设置中心" @click="modelCenter=true">AI</button><button title="帮助" @click="guide = true"><HelpCircle /></button
         ><button class="avatar" @click="accountOpen = !!user">
           <img
             v-if="myAvatar"
@@ -393,6 +476,9 @@ function archive(id: string) {
       class="nav"
       :class="{ drawer }"
     >
+      <button v-if="homeLayout" class="brand9" @click="showHub('home')">
+        <span><Clapperboard /></span>绘镜
+      </button>
       <div class="row">
         <button
           v-if="active"
@@ -403,14 +489,14 @@ function archive(id: string) {
           <img v-if="active.avatar" :src="active.avatar" /><span v-else>{{
             active.name[0]
           }}</span>
-          <strong>{{ active.name }}</strong
+          <strong :title="active.name">{{ homeLayout && !team ? "个人工作空间" : active.name }}</strong
           ><ChevronDown />
         </button>
-        <strong class="grow" v-else>我的工作空间</strong>
+        <strong class="grow" v-else>{{ teamPreview ? '海岸线工作室' : '我的工作空间' }}</strong>
         <button
           title="收起"
           @click="
-            collapsed = true;
+            collapsed = !homeLayout || !drawer;
             drawer = false;
           "
         >
@@ -419,8 +505,8 @@ function archive(id: string) {
       </div>
       <button
         v-for="(n, i) in nav"
-        class="navItem"
-        :class="{ active: !current && page === i }"
+        v-show="i === 0 || (!homeLayout && (i === 1 || (i === 3 && collaborative) || (i === 2 && active)))" class="navItem"
+        :class="{ active: !current && page === i && (i!==0||hubView==='home') }"
         @click="
           i === 3 && !team && active
             ? (dialog = '收到的邀请')
@@ -431,9 +517,40 @@ function archive(id: string) {
         <component :is="icons[i]" />{{ n
         }}<b v-if="i === 2 && team && unreadCount">{{ unreadCount }}</b>
       </button>
+      <template v-if="!demo">
+        <button class="navItem" :class="{active:hub&&hubView==='list'}" @click="showHub('list')"><Folder/>全部项目<small v-if="homeLayout">{{ activeProjects.length }}</small></button>
+        <button class="navItem" :class="{active:hub&&hubView==='stars'}" @click="showHub('stars')"><Star/>星标项目</button>
+        <button v-if="team" class="navItem" :class="{active:hub&&hubView==='tasks'}" @click="showHub('tasks')"><CheckCircle2/>任务分工</button>
+        <button class="navItem" :class="{active:hubView==='documents'}" @click="showHub('documents')"><FileText/>全部文档</button>
+      </template>
       <hr />
+      <template v-if="homeLayout">
+        <div class="muted recentLabel" v-if="recent.length">最近项目</div>
+        <button class="recentLink" v-for="c in recent.slice(0,4)" :key="c.p.id"
+          @click="router.push('/project/'+c.p.id); drawer=false">
+          <img v-if="c.image" :src="c.image" alt="" @error="coverFallback($event,c.p)" />
+          <Folder v-else />
+          <span>{{ c.p.name }}</span>
+        </button>
+        <div class="grow" />
+        <div class="row quickLinks">
+          <button title="素材" @click="router.push('/1')"><Images /></button>
+          <button title="通知" @click="router.push('/2')"><Activity /><b v-if="unreadCount">{{ unreadCount }}</b></button>
+          <button v-if="collaborative" :title="nav[3]" @click="team ? router.push('/3') : dialog='收到的邀请'"><Users /></button>
+          <button title="已归档项目" @click="router.push('/4')"><Archive /></button>
+          <button title="AI 设置" @click="modelCenter=true">AI</button>
+          <Transfer />
+          <button title="帮助" @click="guide=true"><HelpCircle /></button>
+        </div>
+        <button class="profile9" @click="accountOpen=!!user">
+          <img v-if="myAvatar" class="avatar" :src="myAvatar" alt="" />
+          <span v-else class="avatar">{{ user?.displayName[0] || '我' }}</span>
+          {{ user?.displayName }}
+        </button>
+      </template>
+      <template v-else>
       <div class="row muted">
-        项目 <span class="grow" /><button
+        项目 <span class="grow" /><button title="已归档项目" @click="router.push('/4')"><Archive /></button><button v-if="current || page"
           title="新建项目"
           @click="start('项目')"
         >
@@ -454,7 +571,7 @@ function archive(id: string) {
           :aria-label="
             p.name + (closed.includes(p.id) ? ' 展开项目' : ' 收起项目')
           "
-          :disabled="!children(p.id).length"
+          v-if="children(p.id).length"
         >
           <ChevronDown
             v-if="children(p.id).length"
@@ -475,6 +592,7 @@ function archive(id: string) {
           }}</span>
         </button>
       </div>
+      </template>
     </aside>
     <div v-if="store.error" class="error">{{ store.error }}</div>
     <TeamInbox
@@ -488,10 +606,13 @@ function archive(id: string) {
       v-if="
         doc &&
         (!rights(current).edit ||
-          (doc.status === '已完成' && !rights(current).approve))
+          (doc.status === '已完成' && !rights(current).approve) ||
+          ancestors(doc.parent).some((p) => p.archived))
       "
       :key="doc.id"
       :doc="doc"
+      :project="current!"
+      :archived="ancestors(doc.parent).some((p) => p.archived)"
     />
     <Board
       v-else-if="doc?.type === '分镜'"
@@ -512,9 +633,14 @@ function archive(id: string) {
       <section class="top">
         <div class="row">
           <button class="mobile" @click="drawer = true"><PanelLeft /></button>
-          <div class="grow crumb">
+          <div v-if="homeLayout && !current" class="grow crumb">
+            <router-link to="/0">{{ team ? active?.name : "个人工作空间" }}</router-link>
+            <ChevronRight />
+            <strong>{{ query ? "搜索结果" : ({list:"全部项目",stars:"星标项目",tasks:"任务分工",documents:"全部文档"}[hubView] || "首页") }}</strong>
+          </div>
+          <div v-else class="grow crumb">
             <router-link to="/0">{{
-              current ? active?.name || "我的工作空间" : nav[page]
+              current ? active?.name || "我的工作空间" : hub||hubView==="documents"&&!page ? (active?.name||"我的工作空间")+" / "+({list:"全部项目",stars:"星标项目",tasks:"任务分工",documents:"全部文档"}[hubView]||"首页") : nav[page]
             }}</router-link
             ><router-link
               v-for="p in ancestors(current?.id)"
@@ -523,7 +649,9 @@ function archive(id: string) {
             >
           </div>
           <input
+            ref="searchField"
             v-if="search"
+            @keydown.esc="toggleSearch"
             class="search"
             placeholder="搜索项目和文档"
             v-model="query"
@@ -532,29 +660,30 @@ function archive(id: string) {
             v-if="!page"
             title="搜索"
             class="soft"
-            @click="
-              search = !search;
-              query = '';
-            "
+            @click="toggleSearch"
           >
-            <Search />
+            <Search /><template v-if="homeLayout && !search"><span>搜索项目</span><kbd>⌘ K</kbd></template>
+          </button>
+          <button v-if="current && rights(current).edit && !current.archived && !demo" class="soft"
+            :aria-expanded="projectAssistant" @click="projectAssistant = !projectAssistant">
+            {{ projectAssistant ? '收起助手' : '绘镜助手' }}
           </button>
           <StoryStarter
             :key="current?.id"
-            v-if="current && rights(current).edit && !current.archived"
+            v-if="demo && current && rights(current).edit && !current.archived"
             :project-id="current.id"
           />
-          <Transfer v-if="!page" :parent="current?.id" />
+          <Transfer v-if="!page && !homeLayout" :parent="current?.id" />
           <div
-            v-if="page !== 3 && (!current || rights(current).edit)"
+            v-if="!page && (!current || rights(current).edit)"
             class="relative"
           >
-            <button class="black" @click.stop="menu = !menu">
-              <Plus /> 新建
+            <button class="black" @click.stop="current ? menu = !menu : start('项目')">
+              <Plus /> {{ current ? "新建" : "新建项目" }}
             </button>
             <div v-if="menu" class="popup">
               <button
-                v-for="(t, i) in ['分镜', '脚本', '项目']"
+                v-for="(t, i) in ['分镜', '脚本']"
                 @click="start(t)"
               >
                 <component :is="[PanelsTopLeft, FileText, Folder][i]" />
@@ -564,7 +693,7 @@ function archive(id: string) {
                     [
                       "镜头、画面和时长",
                       "文字或双栏视听稿",
-                      "整理文档和子项目",
+
                     ][i]
                   }}</small>
                 </div>
@@ -572,8 +701,10 @@ function archive(id: string) {
             </div>
           </div>
         </div>
-        <template v-if="!page">
-          <div v-if="!current && d.welcome" class="welcome">
+        <template v-if="!page && !hub">
+          <TeamStart v-if="!current && teamPreview" />
+          <PersonalStart v-else-if="!current && integratedDemo && !team" />
+          <div v-if="!current && d.welcome && demo && !integratedDemo" class="welcome">
             <div class="row">
               <strong>快速开始</strong
               ><button
@@ -633,9 +764,10 @@ function archive(id: string) {
               </button>
             </div>
           </div>
-          <h2 class="row">
+          <button v-if="current && !demo" class="backProjects9" @click="showHub('list')"><ChevronLeft/>全部项目</button>
+          <h2 class="row" :class="{projectHeading9:current && !demo}">
             <component :is="current ? Folder : Clapperboard" />{{
-              current?.name || active?.name || "我的工作空间"
+              current?.name || active?.name || (teamPreview ? "团队项目" : "我的工作空间")
             }}<template v-if="current">
               <button
                 v-if="editable(current)"
@@ -645,10 +777,10 @@ function archive(id: string) {
                 <SquarePen />
               </button>
               <button
-                :title="current.favorite ? '取消收藏' : '收藏'"
-                @click="current.favorite = !current.favorite"
+                :title="isStarred(current) ? '取消星标' : '添加星标'"
+                @click="toggleStar(current)"
               >
-                {{ current.favorite ? "★" : "☆" }}
+                {{ isStarred(current) ? "★" : "☆" }}
               </button> </template
             ><button
               v-if="current && editable(current)"
@@ -665,6 +797,13 @@ function archive(id: string) {
             class="brief"
             placeholder="添加项目描述…"
           />
+          <StudioHub v-if="current&&!demo" :key="current.id" :current="current" :projects="[current]" view="detail" @assistant="projectAssistant=true" @open="open"/>
+          <template v-if="current && projectAssistant && !demo && rights(current).edit && !current.archived">
+            <PersonalStart :key="current.id" :project-id="current.id" />
+            <details style="margin-bottom:12px"><summary style="cursor:pointer">从已有脚本创作或自定义参数</summary>
+              <StoryStarter :project-id="current.id"/>
+            </details>
+          </template>
           <ProjectAccess
             v-if="team && current"
             :project="current"
@@ -684,9 +823,9 @@ function archive(id: string) {
             <div class="grow" />
             <div class="row switch">
               <button
-                v-for="(v, i) in views"
+                v-for="(v, i) in views" v-show="collaborative || i !== 1"
                 :title="v"
-                :class="{ active: d.view === i }"
+                :class="{ active: displayView === i }"
                 @click="d.view = i"
               >
                 <component :is="[LayoutGrid, Columns3, List][i]" /><span>{{
@@ -708,21 +847,23 @@ function archive(id: string) {
         </template>
       </section>
       <section class="contents">
-        <TeamInbox
-          v-if="team"
-          :key="active?.id"
-          :show="page === 2"
-          :docs="d.docs"
-          @count="unreadCount = $event"
-        />
-        <template v-if="team && page === 2"></template
+        <StudioHub v-if="hub" :view="hubView" :projects="activeProjects" @create="start" @open="open"/>
+        <template v-else-if="team && page === 2"></template
         ><template v-else-if="!page || page === 4">
-          <div class="row muted">
+          <section class="resumeBoards" v-if="!page && !current && !query && recentBoard">
+            <strong>继续编辑</strong>
+            <div><button v-for="doc in editableBoards.slice(0,3)" :key="doc.id" @click="open(doc)">
+              <img v-if="cover(doc)" :src="src(cover(doc))" alt=""/><Folder v-else/>
+              <span><b>{{doc.name}}</b><small>{{doc.shots.length}} 镜 · {{ago(doc.time)}}更新</small></span>
+            </button></div>
+          </section>
+          <div v-if="!current || projects.length" class="row muted">
             <ChevronDown /><Folder />{{
               page ? "已归档" : current ? "子项目" : "项目"
-            }}　{{ projects.length }}
+            }}　{{ activeProjects.length }}
+            <span class="grow"/><select v-if="projects.length>1" aria-label="项目排序" v-model="folderOrder"><option>最近更新</option><option>名称</option></select>
           </div>
-          <div class="folders">
+          <div v-if="!current || projects.length" class="folders">
             <button
               v-for="p in projects"
               :disabled="page === 4 && !editable(p)"
@@ -733,16 +874,10 @@ function archive(id: string) {
                 ><Folder
               /></b>
               <div>
-                {{ p.favorite ? "★ " : "" }}{{ p.name
-                }}<small>{{ page ? "点击恢复" : ago(p.time) + "更新" }}</small>
+                {{ isStarred(p) ? "★ " : "" }}{{ p.name
+                }}<small>{{ page ? "点击恢复" : (activityByFolder.get(p.id)?.count || 0) + " 项 · " + ago(activityByFolder.get(p.id)?.time ?? p.time) + "更新" }}</small>
               </div></button
-            ><button
-              v-if="!page && !current"
-              class="addFolder"
-              @click="start('项目')"
             >
-              <b><Plus /></b>新建项目
-            </button>
             <button
               v-if="!page && !current && manager && !d.projects.length"
               class="addFolder"
@@ -751,20 +886,23 @@ function archive(id: string) {
               <b><Users /></b>邀请成员
             </button>
           </div>
-          <div v-if="!page" :class="['docs', 'view' + d.view]">
+          <p v-if="!demo && !page && current && !docs.length && !query && rights(current).edit && !projectAssistant" class="muted">
+            用「绘镜助手」从想法生成脚本和分镜，或点「新建」手动编写。
+          </p>
+          <div v-if="!page" :class="['docs', 'view' + displayView]">
             <button
-              v-if="!d.view && (!current || rights(current).edit)"
+              v-if="demo && !displayView && (!current || rights(current).edit)"
               class="newDoc"
               @click.stop="menu = true"
             >
               <b><Plus /></b>新建
             </button>
-            <div v-if="d.view === 2" class="listHead">
+            <div v-if="displayView === 2" class="listHead">
               <span>名称</span><span>类型</span><span>状态</span
-              ><span>更新时间</span><span>评论</span>
+              ><span>更新时间</span><span v-if="collaborative">评论</span>
             </div>
             <section
-              v-for="s in d.view === 1 ? statuses : ['']"
+              v-for="s in displayView === 1 ? statuses : ['']"
               :class="s ? 'lane' : 'pass'"
             >
               <strong v-if="s" class="row"
@@ -792,11 +930,11 @@ function archive(id: string) {
                   ><component
                     :is="a.type === '分镜' ? PanelsTopLeft : FileText"
                   />{{ a.type
-                  }}<span v-if="d.view !== 2">{{
+                  }}<span v-if="displayView !== 2">{{
                     d.projects.find((p) => p.id === a.parent)?.name
                   }}</span></small
                 ><small class="time"><Clock3 />{{ ago(a.time) }}更新</small
-                ><small class="comments"
+                ><small v-if="collaborative" class="comments"
                   ><MessageCircle />{{ count(a) }} 条评论</small
                 ><select
                   @click.stop
@@ -810,7 +948,7 @@ function archive(id: string) {
                   :class="'c' + statuses.indexOf(a.status)"
                 >
                   <option
-                    v-for="v in statuses"
+                    v-for="v in availableStatuses(a.status)"
                     :disabled="!maySetStatus(projectOf(a.parent), v)"
                   >
                     {{ v }}
@@ -820,6 +958,7 @@ function archive(id: string) {
             </section>
           </div></template
         >
+        <TeamStart v-else-if="page === 3 && teamPreview" members />
         <TeamMembers v-else-if="page === 3 && active" />
         <Library v-else-if="page === 1" />
         <template v-else
@@ -836,7 +975,7 @@ function archive(id: string) {
     </main>
     <div
       v-if="modal || guide"
-      class="veil"
+      class="veil" :class="{ createPage9: !demo && modal.endsWith('项目') }"
       @click.self="
         modal = '';
         guide = false;
@@ -844,11 +983,13 @@ function archive(id: string) {
     >
       <form
         style="max-height: 94dvh; overflow: auto"
-        class="dialog"
+        class="dialog" :class="{project9:!demo&&modal.endsWith('项目')}"
         v-if="modal"
         @submit.prevent="create"
       >
+        <button v-if="!demo && modal.endsWith('项目')" type="button" class="back9" @click="modal=''"><ChevronLeft/>返回</button>
         <h2>{{ modal === "编辑项目" ? modal : "新建" + modal }}</h2>
+        <p v-if="!demo && modal.endsWith('项目')" class="formContext9">保存到{{ active?.name }} · {{ team ? '与项目成员协作' : '个人创作' }}</p>
         <input
           autofocus
           required
@@ -858,7 +999,7 @@ function archive(id: string) {
         />
         <template v-if="modal === '项目' && active">
           <label>所属工作空间<input readonly :value="active.name" /></label>
-          <label
+          <label v-if="team"
             >项目负责人<select required v-model="leader">
               <option
                 v-for="m in roster.filter((m) => manager || m.id === user?.id)"
@@ -875,11 +1016,22 @@ function archive(id: string) {
               </option>
             </select></label
           >
-          <label
-            >项目描述<input v-model.trim="description" placeholder="选填"
-          /></label>
+          <div class="methods9"><button type="button" v-for="m in ['从想法开始','导入脚本','空白分镜']" :class="{chosen:method===m}" @click="method=m">{{m}}</button></div>
+          <label v-if="method==='导入脚本'">脚本正文<textarea required v-model="scriptBody" placeholder="粘贴已有脚本，创建后可在脚本编辑器中继续拆分镜头"/></label>
+          <label v-else>项目描述<textarea v-model.trim="description" placeholder="写下你的想法，稍后可交给绘镜助手"/></label>
         </template>
-        <label
+        <!-- 10.2：平台/时长/截止/封面收进「更多设置」，新建项目默认只需填名称；时长留空按 30 秒 -->
+        <template v-if="!demo&&modal.endsWith('项目')">
+          <details class="more9" open>
+            <summary>更多设置（可选）</summary>
+          <div class="fields9"><label>发布平台<select v-model="projectMeta.platform"><option value="">未指定</option><option v-for="x in ['抖音','小红书','哔哩哔哩','视频号']">{{x}}</option></select></label>
+          <label>目标时长（秒）<input type="number" min="1" max="600" placeholder="默认 30" v-model.number="projectMeta.seconds"></label>
+          <label>截止日期<input type="date" v-model="projectMeta.deadline"></label></div>
+          <small>备用封面 · 优先展示实际分镜画面</small>
+          <div class="covers9"><button type="button" v-for="n in [0,6,13,5,11,17]" :class="{chosen:projectMeta.coverPreset===n}" @click="projectMeta.coverPreset=projectMeta.coverPreset===n?undefined:n"><img :src="'/'+n+'.jpg'" :alt="'封面'+n"></button></div>
+          </details>
+        </template>
+        <label v-if="!modal.endsWith('项目')"
           >所在位置<select v-model="parent">
             <option v-if="modal.endsWith('项目')" value="">工作空间</option>
             <option
@@ -914,7 +1066,7 @@ function archive(id: string) {
           <button type="button" @click="modal = ''">取消</button
           ><button
             class="black"
-            :disabled="!name.trim() || (!parent && !modal.endsWith('项目'))"
+            :disabled="(modal==='项目'&&method==='导入脚本'&&!scriptBody.trim())||!name.trim() || (!parent && !modal.endsWith('项目'))"
           >
             {{ modal === "编辑项目" ? "保存" : "创建" + modal }}
           </button>

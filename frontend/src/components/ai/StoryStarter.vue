@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onUnmounted, nextTick } from "vue";
+import { read } from "../../storage/media";
 import GuidePreview from "./GuidePreview.vue";
 import { localModel, outline, sketch, recommend } from "../../services/guide";
 import { useRouter } from "vue-router";
@@ -15,7 +16,7 @@ import {
 import { useStudio } from "../../store";
 import { rights } from "../../api/projectRoles";
 import { flush } from "../../api/workspace";
-import { demo } from "../../api/client";
+import { api, demo } from "../../api/client";
 import { documentOf, type Shot } from "../../service";
 import {
   styles,
@@ -43,6 +44,73 @@ const easy = ref(true),
   character = ref(""),
   topic = ref(""),
   cast = ref("");
+const portrait = ref("");
+const roleName = ref("");
+const reused = ref({key:"",url:""});
+const profiles = computed(() => {
+  const unique = new Map<string,Shot>();
+  for (const doc of store.d.docs) {
+    if (doc.parent !== props.projectId || doc.type !== "分镜") continue;
+    for (const shot of doc.shots) {
+      const profile=shot.roleProfile;
+      if (!profile?.name) continue;
+      const id=JSON.stringify([profile.name,profile.appearance,shot.reference]);
+      if (!unique.has(id)) unique.set(id,shot);
+    }
+  }
+  return [...unique.values()];
+});
+async function reuseRole(event: Event) {
+  const input=event.target as HTMLSelectElement;
+  const shot=profiles.value[Number(input.value)];
+  input.value="";
+  if (!shot?.roleProfile || readingPortrait.value) return;
+  readingPortrait.value=true;
+  error.value="";
+  try {
+    const key=shot.reference || "";
+    let url="";
+    if (key) {
+      if (!/^(asset|media):/.test(key)) throw Error();
+      const blob=await read(key);
+      url=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result));
+        reader.onerror=reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+    reused.value={key,url};
+    portrait.value=url;
+    character.value=shot.roleProfile.appearance;
+    roleName.value=shot.roleProfile.name;
+  } catch {error.value="参考图不可用，请重新选择角色图片"}
+  finally {readingPortrait.value=false}
+}
+const readingPortrait = ref(false);
+async function choosePortrait(event:Event) {
+  const input=event.target as HTMLInputElement;
+  const file=input.files?.[0];
+  input.value="";
+  if(!file || readingPortrait.value) return;
+  readingPortrait.value=true;
+  error.value="";
+  try {
+    if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size>12_000_000) throw Error();
+    const img=await createImageBitmap(file);
+    try {
+      const scale=Math.min(1,1024/Math.max(img.width,img.height));
+      const canvas=document.createElement("canvas");
+      canvas.width=Math.max(1,Math.round(img.width*scale));
+      canvas.height=Math.max(1,Math.round(img.height*scale));
+      const ctx=canvas.getContext("2d")!;
+      ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      portrait.value=canvas.toDataURL("image/jpeg",.93);
+    } finally {img.close()}
+  } catch {error.value="请选择 12 MB 以内的 JPG、PNG 或 WebP 图片"}
+  finally {readingPortrait.value=false}
+}
 const savedImages = new Map<string, string>();
 const category = ref("全部"),
   selected = ref(styles[0].name),
@@ -59,7 +127,7 @@ const instruction = computed({
 const platform = ref("抖音"),
   duration = ref(30),
   count = ref(6),
-  engine = ref(options.provider === 1 ? 1 : 2),
+  engine = ref(!demo?3:options.provider === 1 ? 1 : 2),
   model = ref(options.model);
 const rows = ref<Shot[]>([]),
   title = ref(""),
@@ -92,7 +160,7 @@ function choose(name: string) {
   error.value = "";
 }
 async function generate() {
-  if (busy.value) return;
+  if (busy.value || readingPortrait.value) return;
   error.value = "";
   if (easy.value) {
     const picked = recommend(origin.value);
@@ -148,14 +216,14 @@ async function generate() {
   busy.value = true;
   controller = new AbortController();
   try {
-    const using =
+    const using = engine.value===3?"账号模型":
       engine.value === 2
         ? await localModel(controller.signal, model.value)
         : engine.value === 1
           ? model.value.trim()
           : "";
     if (controller.signal.aborted) return;
-    const result = using
+    const result = engine.value===3?parseStory(brief,await api("/frame/assistant/tools","POST",payload(brief))):using
       ? await request(
           "storyboards/generate",
           payload(brief),
@@ -170,7 +238,7 @@ async function generate() {
     topic.value = brief.source.slice(0, 120);
     cast.value =
       character.value.trim() ||
-      (brief.style === "旅行纪实"
+      (portrait.value ? "同一位主角，沿用参考图中的发型、衣着和配色" : brief.style === "旅行纪实"
         ? "同一位主角，深蓝背包、暖色外套，造型一致"
         : "始终保留同一主体的外观、色彩与材质");
     advanced.value = !easy.value;
@@ -211,7 +279,22 @@ async function save() {
       )
         throw Error("请填写名称、镜头标题、画面动作和有效时长");
       const shots = JSON.parse(JSON.stringify(rows.value)) as Shot[];
+      let key=portrait.value && portrait.value===reused.value.url ? reused.value.key : savedImages.get(portrait.value);
+      if(portrait.value && !key){
+        const blob=await (await fetch(portrait.value)).blob();
+        key=await store.upload(new File([blob],"角色参考.jpg",{type:blob.type}));
+        if(!key) throw Error("角色参考保存失败");
+        savedImages.set(portrait.value,key);
+      }
       for (const [i, r] of shots.entries()) {
+        if(key) r.reference=key;
+        if (character.value.trim() || key) {
+          r.roleProfile={
+            name:roleName.value.trim() || title.value.trim().slice(0,24),
+            appearance:cast.value,
+            style:generated.value?.style || "",
+          };
+        }
         const url = pictures.value[i];
         if (!url) continue;
         let asset = savedImages.get(url);
@@ -270,7 +353,7 @@ async function save() {
       >一句话生成分镜
     </div>
   </button>
-  <button v-else class="soft starter" @click="show"><Sparkles />AI 分镜</button>
+  <button v-else class="soft starter" @click="show"><Sparkles />从脚本或主题创建新稿</button>
   <Teleport to="body"
     ><dialog
       ref="modal"
@@ -279,7 +362,7 @@ async function save() {
       @keydown.stop
     >
       <header>
-        <Sparkles /><b>AI 分镜</b
+        <Sparkles /><b>新建分镜</b
         ><span>{{ preview ? "02　检查脚本与镜头" : "01　创作要求" }}</span
         ><button
           aria-label="关闭创作"
@@ -302,7 +385,7 @@ async function save() {
               class="soft"
               @click="
                 if (easy && engine === 2) engine = 0;
-                else if (!easy && engine === 0) engine = 2;
+                else if (demo && !easy && engine === 0) engine = 2;
                 easy = !easy;
                 error = '';
               "
@@ -381,7 +464,24 @@ async function save() {
               /></label>
             </div>
             <details :open="!easy">
-              <summary>模型和主角设置</summary>
+              <summary>角色参考与生成设置</summary>
+              <div class="roleFields">
+                <label v-if="profiles.length">复用本项目角色
+                  <select aria-label="复用本项目角色" :disabled="readingPortrait" @change="reuseRole">
+                    <option value="" disabled selected>选择已保存角色</option>
+                    <option v-for="(item,index) in profiles" :key="item.id" :value="index">{{item.roleProfile?.name}} · {{item.roleProfile?.appearance.slice(0,24)}}</option>
+                  </select>
+                </label>
+                <label>角色名（选填）<input v-model="roleName" maxlength="32" placeholder="默认使用分镜名称" /></label>
+              </div>
+              <div class="portraitRow">
+                <img v-if="portrait" :src="portrait" alt="角色参考"/>
+                <label class="soft">{{readingPortrait ? '读取中…' : portrait ? '更换角色参考' : '＋ 角色参考图'}}
+                  <input hidden aria-label="角色参考图" type="file" accept="image/jpeg,image/png,image/webp" :disabled="readingPortrait" @change="choosePortrait"/>
+                </label>
+                <button v-if="portrait" @click="portrait=''">移除</button>
+                <small>创建分镜后可在本项目复用。请让主角特征与参考图的衣着、配色一致。</small>
+              </div>
               <label
                 >主角特征（选填）<input
                   v-model="character"
@@ -390,16 +490,16 @@ async function save() {
               /></label>
               <label
                 >生成方式<select v-model="engine">
-                  <option :value="2">自动 · 优先本机 AI</option>
+                  <option v-if="!demo" :value="3">账号 AI 设置</option><option v-if="demo" :value="2">自动 · 优先本机 AI</option>
                   <option :value="0">离线模板</option>
-                  <option :value="1">{{ providers[1] }} · 本地模型</option>
+                  <option v-if="demo" :value="1">{{ providers[1] }} · 本地模型</option>
                 </select></label
               >
               <label v-if="engine === 1"
                 >模型名称<input v-model="model"
               /></label>
               <small>{{
-                engine
+                engine===3?"调用账号设置中的模型":engine
                   ? "主题、脚本和提示词将发送给本机 Ollama，请先启动已安装的模型。"
                   : "离线模式按模板编排，补充要求写入画面提示词，不调用 AI。平台偏好仅用于模型生成。"
               }}</small>
@@ -409,7 +509,7 @@ async function save() {
               生成脚本，未检测到支持的模型时使用离线示例。</small
             >
             <small v-else-if="easy">{{
-              engine
+              engine===3?"使用已启用的模型生成分镜。":engine
                 ? "本机 Ollama 将根据内容编写脚本。"
                 : "当前使用离线示例，构图仅示意拍摄距离。可在模型设置中启用本机 AI。"
             }}</small>
@@ -477,7 +577,7 @@ async function save() {
             :pictures="pictures"
             :topic="topic"
             :style="generated?.style || ''"
-            :character="cast"
+            :character="cast" :portrait="portrait"
             @busy="working = $event"
             @picture="(i, url) => (pictures[i] = url)"
           />
@@ -554,6 +654,12 @@ async function save() {
   ></Teleport>
 </template>
 <style scoped>
+.roleFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px;margin-top:14px}.roleFields label,.roleFields select{min-width:0;max-width:100%}
+.portraitRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+.portraitRow img{width:50px;height:50px;object-fit:cover;border-radius:8px}
+.portraitRow label{cursor:pointer;padding:8px 12px;border-radius:8px}
+.portraitRow input{display:none}
+
 dialog {
   padding: 0;
   border: none;

@@ -54,7 +54,7 @@ export async function creative(browser) {
   };
   async function create(i, name) {
     await click(".top .relative .black");
-    await l(".top .popup button").nth(i).click();
+    if (i !== 2) await l(".top .popup button").nth(i).click();
     await l(".dialog input").fill(name);
     await click(".dialog .black");
   }
@@ -63,7 +63,7 @@ export async function creative(browser) {
   await create(1, "晴日脚本");
   await l(".paper textarea").fill("清晨出发\n面朝大海");
   await text("转为分镜");
-  await title("AI 创作助手");
+  await title("绘镜助手");
   await l(".assistant textarea").fill("将当前视频压缩到10秒");
   await text("生成建议");
   assert.equal(await l(".data input").first().inputValue(), "3");

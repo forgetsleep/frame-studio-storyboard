@@ -39,6 +39,9 @@ class FrameIntegrationTest {
       schema += Files.readString(Path.of("../database/migrations/h2/V7__board_shares.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V8__share_appearance.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V9__guest_threads.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V10__model_settings.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V11__personal_stars.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V12__review_comment_version.sql"));
       for (String query : schema.split(";"))
         if (!query.isBlank()) statement.execute(query);
     }
@@ -50,6 +53,9 @@ class FrameIntegrationTest {
       assertEquals("MANAGER", register("author").get("role").asText());
       var models=server.call(get("/api/ai/providers"),null,200);
       assertTrue(models.path("providers").isEmpty());
+      assertFalse(server.call(get("/api/ai/images/session"),null,200).path("custom").asBoolean());
+      server.call(put("/api/ai/images/session"),Map.of("key","invalid"),400);
+      assertFalse(server.call(delete("/api/ai/images/session"),null,200).path("custom").asBoolean());
       server.mvc.perform(post("/api/ai/images/generate").session(server.session))
           .andExpect(status().isForbidden());
       server.call(post("/api/ai/images/generate"),Map.of("model","gemini-3.1-flash-image",
@@ -135,7 +141,10 @@ class FrameIntegrationTest {
       server.call(post("/api/guest/board"),request,410);
       server.call(post("/api/auth/login"),Map.of("username","author","password","second-test-password"),200);
       var state = read();
-      assertTrue(state.at("/projects/1/favorite").asBoolean());
+      assertTrue(state.at("/projects/1/favorite").isMissingNode(),
+          "星标已个人级，共享项目不再下发 favorite");
+      assertEquals(0, server.call(get("/api/frame/stars"), null, 200).path("stars").size(),
+          "整空间保存写入的旧 favorite 不产生个人星标");
       assertEquals("序章",state.at("/docs/0/body").asText());
       assertEquals("x",state.at("/docs/1/shots/1/id").asText());
       assertEquals("ref",state.at("/docs/1/shots/1/images/0").asText());

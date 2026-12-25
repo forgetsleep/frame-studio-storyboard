@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { collaborative } from "../api/creationMode";
+import { availableStatuses } from "../api/creationMode";
+import { maySetStatus, type Project } from "../api/projectRoles";
+import { useStudio } from "../store";
 import { computed, ref, onMounted, onUnmounted, nextTick, watch } from "vue";
 import {
   ChevronDown,
@@ -34,20 +38,49 @@ const {
   initial = "",
   external = false,
   readonly = false,
+  lockedDiscussion = false,
   activity = false,
   sharing = false,
+  project,
 } = defineProps<{
   doc: Doc;
   initial?: string;
   external?: boolean;
   readonly?: boolean;
+  lockedDiscussion?: boolean;
   activity?: boolean;
   sharing?: boolean;
+  project?: Project;
 }>();
 const emit = defineEmits<{ edit: []; locate: [shot: string, time: number] }>();
+// 审阅页状态控件：审批人（或负责人）可直接退回修改/审核通过，不必回到编辑页。
+// 仅当当前账号对任一状态有权限时出现；无权限者看不到入口。
+const canSetStatus = computed(
+  () => !lockedDiscussion && project && availableStatuses(doc.status).some((s) => maySetStatus(project, s)),
+);
+function changeStatus() {
+  useStudio().touch(doc, "状态变更为 " + doc.status);
+}
 const { feed, path, error, refresh } = useDiscussion();
+const panelVisible = ref(true);
+const pendingOnly = ref(false);
+const pendingShots = computed(() => {
+  const ids = new Set(feed.value?.comments.filter(n => !n.done).map(n => n.shotId));
+  return new Set(doc.shots.filter(s => ids.has(s.id)).map(s => s.id));
+});
+const shareOnly = sharing && !external && !collaborative.value;
 const selected = ref(initial),
   tab = ref(sharing ? "分享设置" : activity ? "活动" : "评论"),
+  // 10.1：审片侧栏以评论为先（分享设置只在分享入口保留首位）；默认 tab 仍为评论。
+  tabDefs = computed(() =>
+    shareOnly
+      ? [{ name: "分享设置", icon: Share2 }]
+      : [
+          { name: "评论", icon: MessageCircle },
+          { name: "活动", icon: Activity },
+          { name: "分享设置", icon: Share2 },
+        ],
+  ),
   menu = ref(false),
   cols = ref(3),
   zoom = ref(1);
@@ -97,7 +130,8 @@ function pick(id = "", note?: Note) {
       if (grid.value) grid.value.scrollTop = savedGrid;
     });
   menu.value = false;
-  tab.value = "评论";
+  if (id) panelVisible.value = true;
+  if (!shareOnly) tab.value = "评论";
   selected.value = id;
   cue.value = note?.offset ?? null;
   zoom.value = 1;
@@ -177,7 +211,7 @@ onMounted(() => {
 onUnmounted(() => window.removeEventListener("keydown", key));
 </script>
 <template>
-  <div class="review-space" ref="root" @click="menu = false">
+  <div class="review-space" :class="{screening:!panelVisible}" ref="root" @click="menu = false">
     <div class="review-head row">
       <router-link :to="external ? '/0' : '/project/' + doc.parent" class="row"
         ><ChevronLeft />返回</router-link
@@ -185,7 +219,22 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       <b class="doc-title">{{ doc.name }}</b
       ><Version v-if="!external" :doc="doc" disabled /><small v-else
         >v{{ doc.version }}</small
+      ><span v-if="lockedDiscussion" class="readonly-badge" role="status">只读 · 已归档</span><span v-else-if="readonly" class="readonly-badge" role="status">内容只读 · 可评论与审批</span><select
+        v-if="!external && canSetStatus"
+        v-model="doc.status"
+        aria-label="审阅状态"
+        :data-status="doc.status"
+        @change="changeStatus"
+      >
+        <option
+          v-for="s in availableStatuses(doc.status)"
+          :disabled="!maySetStatus(project, s)"
+        >
+          {{ s }}
+        </option></select
       ><span class="grow" />
+      <button v-if="!shareOnly && !shot && (pendingOnly || pendingShots.size)" class="pendingFilter" :aria-pressed="pendingOnly" @click="pendingOnly=!pendingOnly">{{pendingOnly?'显示全部':'待处理 '+pendingShots.size}}</button>
+      <button v-if="!shareOnly" :aria-expanded="panelVisible" :title="panelVisible?'收起审阅面板':'展开审阅面板'" @click="panelVisible=!panelVisible"><MessageCircle/> {{feed?.comments.length || 0}}</button>
       <div class="row zoom">
         <button title="缩小" @click="resize(-1)"><Minus /></button
         >{{ shot ? zoom * 100 + "%" : cols + " 列"
@@ -195,7 +244,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       <div class="switcher row">
         <button v-if="!external && !readonly" @click="emit('edit')">
           <Pencil />编辑</button
-        ><button class="chosen" @click="pick()"><MessageCircle />审阅</button>
+        ><button v-if="!shareOnly" class="chosen" @click="pick()"><MessageCircle />审阅</button>
       </div>
     </div>
     <div class="review-canvas">
@@ -206,7 +255,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         :style="{ '--columns': cols }"
       >
         <div
-          class="review-card"
+          class="review-card" v-show="!pendingOnly || !pendingShots.size || pendingShots.has(s.id)"
           v-for="(s, i) in doc.shots"
           :key="s.id"
           :class="{ selected: s.id === doc.selected }"
@@ -219,7 +268,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             >
               <img v-if="picture(s)" :src="picture(s)" alt="" /><Image v-else />
             </button>
-            <CommentBadge :id="s.id" @click.stop="pick(s.id)" />
+            <CommentBadge v-if="!shareOnly" :id="s.id" @click.stop="pick(s.id)" />
           </div>
           <button class="card-title" @click="pick(s.id)">
             <span>{{ String(i + 1).padStart(2, "0") }}</span
@@ -266,7 +315,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         </button>
       </template>
     </div>
-    <aside class="review-side">
+    <aside class="review-side" v-show="panelVisible">
       <div v-if="shot" class="row navigator">
         <button title="上一镜" :disabled="index <= 0" @click="move(-1)">
           <ChevronLeft />
@@ -294,12 +343,13 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       </div>
       <div v-else class="row review-tabs">
         <button
-          v-for="(name, i) in ['分享设置', '活动', '评论']"
+          v-for="t in tabDefs"
+          :key="t.name"
           class="grow"
-          :class="{ current: tab === name }"
-          @click="tab = name"
+          :class="{ current: tab === t.name }"
+          @click="tab = t.name"
         >
-          <component :is="[Share2, Activity, MessageCircle][i]" />{{ name }}
+          <component :is="t.icon" />{{ t.name }}
         </button>
       </div>
       <ReviewAccess v-if="tab === '分享设置'" :doc="doc" :external="external" />
@@ -328,6 +378,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         ref="comments"
         :doc="doc"
         :shot="shot"
+        :readonly="lockedDiscussion"
         @jump="(c: Note) => pick(c.shotId, c)"
       >
         <div class="shot-copy" v-if="shot">
@@ -343,6 +394,10 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   </div>
 </template>
 <style scoped>
+.review-space.screening{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.screening .review-head{min-height:54px}
+.pendingFilter[aria-pressed=true]{background:#ffdf99}
+@media(max-width:760px){.review-head .pendingFilter{display:none}}
 .review-space {
   position: fixed;
   inset: 0;
@@ -361,6 +416,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   gap: 16px;
   min-width: 0;
 }
+.readonly-badge{flex:none;padding:4px 9px;border-radius:999px;background:var(--ds-warning-bg,#fff2db);color:var(--ds-warning,#925715);font-size:12px;font-weight:700;white-space:nowrap}
 .doc-title {
   font-size: 16px;
   white-space: nowrap;

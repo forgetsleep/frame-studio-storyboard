@@ -79,6 +79,8 @@ public class FrameVersionService {
       value.put("restoredFrom", restore.source()).put("backupVersion", restore.backup());
     }
     var copy=doc.deepCopy();
+    // 快照数据自带版本号：旧文档可能没有 version 字段，缺失时恢复校验会误判。
+    copy.put("version", row.versionNo);
     if(!imported) {
       copy.putArray("comments");
       copy.path("shots").forEach(s->((ObjectNode)s).putArray("comments"));
@@ -131,7 +133,7 @@ public class FrameVersionService {
           .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "历史版本不存在"));
       if (!(chosen.get("data") instanceof ObjectNode restored)
           || !id.equals(restored.path("id").asText())
-          || restored.path("version").asInt() != source
+          || restored.path("version").asInt(source) != source
           || !current.path("type").equals(restored.path("type"))) {
         throw new ResponseStatusException(CONFLICT, "历史内容与当前文档不匹配");
       }
@@ -146,6 +148,8 @@ public class FrameVersionService {
       }
       // 恢复稿和恢复前稿分别保留各自的修订序列，不把将来的修订写回旧快照。
       snapshot(space, current, "恢复前自动保存", "恢复 v" + source + " 前的当前稿", false);
+      restored.remove("assignment");
+      if (current.has("assignment")) restored.set("assignment",current.get("assignment"));
       restored.set("parent",current.get("parent"));
       restored.put("status","草稿").put("version",next++);
       state.docs().set(state.docs().indexOf(current),restored);

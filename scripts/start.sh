@@ -22,6 +22,14 @@ case "${SPRING_PROFILES_ACTIVE:-default}" in
   default) ;;
   *) echo "仅支持 default 或 mysql"; exit 1 ;;
 esac
+# 本地个人创作默认使用已安装的 Ollama。显式配置始终优先。
+if [[ -z "${APP_AI_PROVIDER:-}" && -z "${AI_CHAT_URL:-}" ]] && command -v ollama >/dev/null; then
+  if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+    ollama serve >storage/ollama.log 2>&1 &
+    sleep 2
+  fi
+  export APP_AI_PROVIDER=ollama AI_MODEL="${AI_MODEL:-qwen3:4b}"
+fi
 for port in 18950 5200; do
   if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null; then
     echo "端口 $port 正在使用，未停止任何服务。"
@@ -29,6 +37,12 @@ for port in 18950 5200; do
   fi
 done
 mkdir -p storage
+export APP_AI_LOCAL_DRAWING="${APP_AI_LOCAL_DRAWING:-true}"
+ai="$HOME/FrameStudioAI"
+if [[ "$APP_AI_LOCAL_DRAWING" == true && -x "$ai/venv/bin/python" && -f "$ai/ComfyUI/models/checkpoints/sd_xl_base_1.0.safetensors" ]] &&
+   ! lsof -nP -iTCP:8188 -sTCP:LISTEN >/dev/null; then
+  (cd "$ai" && exec venv/bin/python -u ComfyUI/main.py --listen 127.0.0.1 --port 8188 --fp32-vae) >storage/comfy.log 2>&1 &
+fi
 # 首次启动 4D-1 前，保留默认 H2 文件与素材的离线副本。失败则不启动升级。
 if [[ "${SPRING_PROFILES_ACTIVE:-default}" == default && -f storage/frame.mv.db &&
       ! -e storage/.4d1-ready && -z "${SPRING_DATASOURCE_URL:-}" ]]; then

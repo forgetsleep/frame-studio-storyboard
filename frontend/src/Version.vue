@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { collaborative } from "./api/creationMode";
 import { compare } from "./comparison";
 import VersionCompare from "./VersionCompare.vue";
 import { demo } from "./api/client";
-import { conflict, versionCommand } from "./api/workspace";
+import { conflict, suppressNextSave, versionCommand } from "./api/workspace";
 import { src } from "./storage/media";
 
 import { user } from "./api/auth";
@@ -32,7 +33,7 @@ function author(v: Snapshot) {
   );
 }
 function label(v: Snapshot) {
-  return v.name || v.note || "版本 " + v.data.version;
+  return v.name || v.note || "提交快照 v" + v.data.version;
 }
 const filtered = computed(() =>
   history.value.filter((v) =>
@@ -156,6 +157,9 @@ async function commit() {
         old?.version,
         name.value.trim(),
       );
+      // 版本接口已落库：下面的 Object.assign 只是把服务端回写的版本/状态同步到本地，
+      // 不应再触发一次整空间 PUT（会推高 revision，让其他协作者的下一次保存 409）。
+      suppressNextSave();
       Object.assign(doc, draft);
       if (old) {
         emit("restored");
@@ -214,7 +218,7 @@ async function commit() {
 </script>
 <template>
   <button class="version" title="版本" @click="show">
-    v{{ doc.version }} · 版本 <ChevronDown />
+    工作稿 v{{ doc.version }} · 版本历史 <ChevronDown />
   </button>
   <dialog
     ref="dialog"
@@ -226,7 +230,7 @@ async function commit() {
     <div class="row heading">
       <History /><strong class="grow">版本历史</strong>
       <button
-        v-if="history.length && confirmation === undefined"
+        v-if="collaborative && history.length && confirmation === undefined"
         class="toggle-compare"
         @click="comparing = !comparing"
         :disabled="busy"
@@ -302,7 +306,7 @@ async function commit() {
           @click="selected = undefined"
           :disabled="busy"
         >
-          v{{ doc.version }} · 当前稿
+          工作稿 v{{ doc.version }} · 未提交
         </button>
         <input
           v-if="history.length"
@@ -322,7 +326,7 @@ async function commit() {
           :class="{ active: selected === v }"
           @click="selected = v"
         >
-          <b>v{{ v.data.version }} · {{ label(v) }}</b>
+          <b>提交快照 v{{ v.data.version }} · {{ label(v) }}</b>
           <small
             >{{ author(v) }} ·
             {{ new Date(v.at).toLocaleString("zh-CN") }}</small
@@ -334,10 +338,10 @@ async function commit() {
           <strong class="grow">{{ view.name }}</strong
           ><span class="badge">{{
             selected
-              ? "历史版本 · 只读"
+              ? "提交快照 · 只读"
               : disabled
-                ? "当前稿 · 只读"
-                : "正在编辑"
+                ? "工作稿 · 只读"
+                : "工作稿 · 正在编辑"
           }}</span>
         </div>
         <p>
@@ -355,7 +359,7 @@ async function commit() {
           · {{ view.status }}
         </p>
         <template v-if="selected">
-          <h3>v{{ view.version }} · {{ label(selected) }}</h3>
+          <h3>提交快照 v{{ view.version }} · {{ label(selected) }}</h3>
           <small
             >{{ selected.imported ? "导入人" : "创建人" }}
             {{ author(selected) }}　{{
@@ -380,7 +384,7 @@ async function commit() {
               v-model="name"
               maxlength="80"
               :disabled="busy"
-              :placeholder="'版本 ' + doc.version"
+              :placeholder="'提交快照 v' + doc.version"
           /></label>
           <label
             >修改说明<textarea
@@ -392,7 +396,7 @@ async function commit() {
             />
           </label>
           <p>
-            保存为 v{{ doc.version }} 后，继续编辑 v{{ doc.version + 1 }}。{{
+            保存为提交快照 v{{ doc.version }} 后，继续编辑工作稿 v{{ doc.version + 1 }}；审阅意见按发表时的工作稿编号标记。{{
               demo ? "仅保存在当前浏览器。" : "评论独立保存，不随快照回滚。"
             }}
           </p>

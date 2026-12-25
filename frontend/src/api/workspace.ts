@@ -13,6 +13,16 @@ export const status = ref("");
 export const pending = ref(false);
 export const conflict = ref(false);
 export const failed = ref(false);
+// 仅本地占位变更（如 0 镜补空镜）不产生保存：深监听回调在无其他未保存修改时跳过当次。
+let suppressSave = false;
+export function suppressNextSave() {
+  suppressSave = true;
+}
+export function consumeSuppressSave() {
+  const value = suppressSave;
+  suppressSave = false;
+  return value;
+}
 export async function loadWorkspace() {
   state = await api<State>("/frame/workspace");
 }
@@ -59,7 +69,8 @@ async function save(data: Studio) {
       {
         workspaceId: state.workspaceId,
         revision: state.revision,
-        projects,
+        // 星标为个人数据（/api/frame/stars），不随整空间保存提交旧共享标记。
+        projects: projects.map(({ favorite, ...p }) => p),
         docs: docs.map((d) => ({
           ...d,
           comments: [],
@@ -125,12 +136,16 @@ export async function versionCommand(
     status.value = "已保存";
     return result.data;
   } catch (e) {
-    failed.value = true;
+    // 版本操作失败不阻塞普通保存：失败原因已在版本对话框与状态中说明；
+    // 若操作期间有编辑，立即重排保存，避免 pending 永久僵死。
+    failed.value = false;
     conflict.value = e instanceof ApiError && e.status === 409;
     status.value = "版本操作未确认 · " + (e as Error).message;
+    pending.value = sent !== generation;
     throw e;
   } finally {
     saving = false;
+    if (pending.value) schedule(data, true);
   }
 }
 let workspaceData: Studio | undefined;
@@ -153,7 +168,8 @@ export async function importDraft(
       state: {
         workspaceId: state.workspaceId,
         revision: state.revision,
-        projects,
+        // 星标为个人数据（/api/frame/stars），不随整空间保存提交旧共享标记。
+        projects: projects.map(({ favorite, ...p }) => p),
         docs,
         preferences,
       },
@@ -163,10 +179,13 @@ export async function importDraft(
     state.revision = response.revision;
     pending.value = false;
   } catch (e) {
-    failed.value = true;
+    // 导入失败不阻塞普通保存；操作期间有编辑则立即重排保存。
+    failed.value = false;
     status.value = "导入未确认 · " + (e as Error).message;
+    pending.value = sent !== generation;
     throw e;
   } finally {
     saving = false;
+    if (pending.value) schedule(data, true);
   }
 }

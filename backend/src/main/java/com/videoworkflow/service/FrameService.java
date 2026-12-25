@@ -55,6 +55,7 @@ public class FrameService {
 
   private ObjectNode projectView(FrameProject row) {
     var result = parse(row.content);
+    result.remove("favorite"); // 星标已个人级（/api/frame/stars），共享数据不再下发旧标记
     result.set("participantIds", json.valueToTree(row.participants));
     return result.put("creatorId", row.creatorId).put("leaderId", row.leaderId)
         .put("createdAt", row.createdAt.toString())
@@ -157,7 +158,7 @@ public class FrameService {
         }
       }
       row.name = name(data);
-      row.favorite = data.path("favorite").asBoolean();
+      // favorite 为旧共享标记，保留原值供个人星标迁移读取，整空间保存不再改写。
       row.coverAssetId = data.path("coverAssetId").asText(null);
       if (!data.path("archived").asBoolean()) row.archivedAt = null;
       else if (row.archivedAt == null) row.archivedAt = LocalDateTime.now();
@@ -196,6 +197,7 @@ public class FrameService {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "工作空间不匹配，请重新登录");
     if (space.revision != state.revision())
       throw new ResponseStatusException(HttpStatus.CONFLICT, "其他页面已更新，请备份修改后刷新");
+    state.projects().forEach(data -> data.remove("favorite"));
     assets.validate(json.valueToTree(state),space,false);
     var previous = parse(space.preferences);
     for (String key : List.of("scenes","sources")) {

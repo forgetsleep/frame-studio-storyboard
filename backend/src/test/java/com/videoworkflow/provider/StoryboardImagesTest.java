@@ -33,9 +33,18 @@ class StoryboardImagesTest {
       exchange.getResponseBody().write(body);
       exchange.close();
     });
+    server.createContext("/model", exchange -> {
+      byte[] data=json.writeValueAsBytes(java.util.Map.of("name","models/"+MODEL));
+      exchange.sendResponseHeaders(200,data.length);
+      exchange.getResponseBody().write(data);
+      exchange.close();
+    });
     server.start();
     try {
       var endpoint = URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/render");
+      var probe=new StoryboardImages(json,endpoint.resolve("/model"),()->"");
+      probe.checkModel("test.key-with-dot_123456789");
+      assertThrows(ResponseStatusException.class,()->probe.checkModel("test.key-with-dot_123456789\nHeader"));
       var client = new StoryboardImages(json,endpoint,()->"test-only");
       var payload = new Payload("晨光","1920:1080",1,List.of(PNG),null,null,null);
       var input = new Input(MODEL,payload,true);

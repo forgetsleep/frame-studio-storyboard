@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.videoworkflow.dto.FrameState;
 import com.videoworkflow.entity.*;
 import com.videoworkflow.repository.FrameItemRepository;
+import com.videoworkflow.repository.FrameStarRepository;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,12 +18,15 @@ public class FrameProjectPolicy {
   private final SpaceAccess access;
   private final AuthService auth;
   private final FrameItemRepository items;
+  private final FrameStarRepository stars;
   private final ObjectMapper json;
 
-  FrameProjectPolicy(SpaceAccess access, AuthService auth, FrameItemRepository items, ObjectMapper json) {
+  FrameProjectPolicy(SpaceAccess access, AuthService auth, FrameItemRepository items,
+      FrameStarRepository stars, ObjectMapper json) {
     this.access = access;
     this.auth = auth;
     this.items = items;
+    this.stars = stars;
     this.json = json;
   }
 
@@ -49,9 +53,36 @@ public class FrameProjectPolicy {
     return data.has("approverIds") ? ids(data.get("approverIds")) : Set.of();
   }
 
+  // 自身或任一祖先项目已归档的项目 id。归档具有继承性：子项目随父项目只读。
+  private Set<String> archivedProjects(Map<String,FrameProject> projects) {
+    Set<String> result = new HashSet<>();
+    for (var p : projects.values()) {
+      var row = p;
+      while (row != null) {
+        if (parse(row.content).path("archived").asBoolean()) { result.add(p.clientId); break; }
+        row = row.parent;
+      }
+    }
+    return result;
+  }
+
   // Check all edits against the original assignments before applying any change from a bulk PUT.
   public void check(FrameWorkspace space, FrameState input, Map<String,FrameProject> projects,
       Map<String,FrameDocument> docs, Map<String,FrameShot> shots) {
+    for (var project : input.projects()) {
+      var seconds = project.path("seconds");
+      if (!seconds.isMissingNode() && (!seconds.isIntegralNumber() || !seconds.canConvertToInt()
+          || seconds.intValue() < 1 || seconds.intValue() > 600))
+        throw new ResponseStatusException(BAD_REQUEST, "项目时长须为 1 至 600 秒的整数");
+      var due = project.path("deadline");
+      if (!due.isMissingNode()) {
+        if (!due.isTextual()) throw new ResponseStatusException(BAD_REQUEST, "项目截止日期无效");
+        if (!due.asText().isEmpty()) {
+          try { java.time.LocalDate.parse(due.asText()); }
+          catch (java.time.DateTimeException e) { throw new ResponseStatusException(BAD_REQUEST, "项目截止日期无效"); }
+        }
+      }
+    }
     if (!space.team()) return;
     String actor = auth.current().id;
     boolean admin = !"MEMBER".equals(access.role(space));
@@ -76,7 +107,7 @@ public class FrameProjectPolicy {
         permit(Objects.equals(data.path("leaderId").asText(""), Objects.toString(prior.leaderId,""))
             && ids(data.path("participantIds")).equals(prior.participants)
             && approvers(data).equals(approvers(original)), "仅项目负责人或管理员可分配权限");
-        for (String key : List.of("name","parent","archived","brief","coverAssetId"))
+        for (String key : List.of("name","parent","archived","brief","coverAssetId","platform","seconds","deadline","coverPreset"))
           permit(original.path(key).equals(data.path(key)), "无权管理该项目");
       }
     }
@@ -87,7 +118,29 @@ public class FrameProjectPolicy {
       if (!parent.isEmpty() && (existing == null || existing.parent == null || !parent.equals(existing.parent.clientId)))
         permit(editable.contains(parent), "无法在只读项目下创建或移入子项目");
     }
-    if (admin) return;
+    for (var data : input.docs()) {
+      var prior = docs.get(data.path("id").asText());
+      var assignment = data.path("assignment");
+      var old = prior == null ? null : parse(prior.content).path("assignment");
+      if ((old == null && assignment.isMissingNode()) || assignment.equals(old)) continue;
+      permit(managed.contains(data.path("parent").asText())
+          && (prior == null || managed.contains(prior.project.clientId)), "仅管理员或项目负责人可修改分工");
+      if (assignment.isMissingNode()) continue;
+      if (!assignment.isObject() || assignment.size()!=3 || !assignment.path("due").isTextual())
+        throw new ResponseStatusException(BAD_REQUEST,"任务分工格式不正确");
+      for (var key : List.of("owner","reviewer")) {
+        var member = assignment.path(key);
+        if (!member.isTextual() || (!member.asText().isEmpty() && access.member(space, member.asText())==null))
+          throw new ResponseStatusException(BAD_REQUEST,"请选择当前团队的成员");
+      }
+      var date = assignment.path("due").asText();
+      if (!date.isEmpty()) {
+        try { java.time.LocalDate.parse(date); }
+        catch (java.time.DateTimeException e) { throw new ResponseStatusException(BAD_REQUEST,"截止日期无效"); }
+      }
+    }
+    // 归档项目与已完成文档的保护对所有人（含空间管理员/项目负责人）生效：
+    // 只读内容只能先恢复归档，或先由审批人把已完成文档转回制作中，再编辑。
     Map<String,ObjectNode> originals = new HashMap<>();
     for (var doc : docs.values()) {
       var data = parse(doc.content);
@@ -96,6 +149,48 @@ public class FrameProjectPolicy {
     }
     for (var shot : shots.values())
       originals.get(shot.document.clientId).withArray("shots").add(parse(shot.content));
+    Set<String> archived = archivedProjects(projects);
+    for (var data : input.projects()) {
+      String id = data.path("id").asText();
+      var prior = projects.get(id);
+      if (prior == null || !archived.contains(id)) continue;
+      var original = parse(prior.content);
+      boolean onlyArchiveToggle =
+          Objects.equals(data.path("leaderId").asText(""), Objects.toString(prior.leaderId, ""))
+          && ids(data.path("participantIds")).equals(prior.participants)
+          && approvers(data).equals(approvers(original))
+          && List.of("name","parent","brief","coverAssetId","platform","seconds","deadline","coverPreset")
+              .stream().allMatch(key -> original.path(key).equals(data.path(key)));
+      permit(onlyArchiveToggle, "已归档项目为只读，请先恢复归档");
+    }
+    for (String id : missing)
+      permit(!archived.contains(id), "已归档项目为只读，无法删除");
+    Set<String> inputDocIds = new HashSet<>();
+    for (var data : input.docs()) inputDocIds.add(data.path("id").asText());
+    for (var data : input.docs()) {
+      String id = data.path("id").asText(), target = data.path("parent").asText();
+      var before = originals.get(id);
+      if (before == null) {
+        permit(!archived.contains(target), "已归档项目为只读，无法新建文档");
+        continue;
+      }
+      String from = before.path("parent").asText();
+      if (archived.contains(target) || archived.contains(from)) {
+        permit(body(before).equals(body(data))
+            && before.path("status").equals(data.path("status")), "已归档项目为只读，请先恢复归档");
+        continue;
+      }
+      if ("已完成".equals(before.path("status").asText())) {
+        if (!"已完成".equals(data.path("status").asText()))
+          permit(approval.contains(from), "已完成文档须由审批人或负责人转回制作中");
+        else
+          permit(body(before).equals(body(data)), "已完成文档为只读，请先转回制作中再编辑");
+      }
+    }
+    for (var old : originals.values())
+      if (!inputDocIds.contains(old.path("id").asText()))
+        permit(!archived.contains(old.path("parent").asText()), "已归档项目为只读，无法删除文档");
+    if (admin) return;
     for (var data : input.docs()) {
       String id = data.path("id").asText(), target = data.path("parent").asText();
       var before = originals.remove(id);
@@ -145,6 +240,7 @@ public class FrameProjectPolicy {
   }
 
   public void removeMember(FrameWorkspace space, String account) {
+    stars.deleteByWorkspaceAndAccountId(space, account);
     for (var p : items.load(FrameProject.class, space).values()) {
       p.participants.remove(account);
       if (account.equals(p.leaderId)) {
@@ -158,6 +254,14 @@ public class FrameProjectPolicy {
           data.set("approverIds", json.valueToTree(remaining));
           p.update(data.toString(), p.sortIndex);
         }
+      }
+    }
+    for (var doc : items.load(FrameDocument.class, space).values()) {
+      var data = parse(doc.content);
+      if (data.get("assignment") instanceof ObjectNode assignment) {
+        for (String field : List.of("owner","reviewer"))
+          if (account.equals(assignment.path(field).asText())) assignment.put(field,"");
+        doc.update(data.toString(),doc.sortIndex);
       }
     }
     space.revision++;

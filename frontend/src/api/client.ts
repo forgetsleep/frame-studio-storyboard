@@ -32,7 +32,9 @@ export async function api<T>(
     credentials: "same-origin",
     cache: "no-store",
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(
+      path.startsWith("/frame/assistant") ? 125000 : 20000,
+    ),
   }).catch(() => {
     throw new ApiError("无法连接绘镜服务，请检查网络和后端", 0);
   });

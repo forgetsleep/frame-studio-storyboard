@@ -47,7 +47,7 @@ try {
   await goto("0");
   async function create(i, name) {
     await l(".top .black").click();
-    await l(".popup button").nth(i).click();
+    if (i !== 2) await l(".popup button").nth(i).click();
     await l(".dialog input").fill(name);
     await l(".dialog .black").click();
   }
@@ -163,12 +163,12 @@ try {
   await click("保存并创建新版");
   await l(".history-box [role=alert]").waitFor();
   await p.reload();
-  assert.equal((await title("版本").innerText()).trim(), "v3");
+  assert.equal((await title("版本").innerText()).trim(), "v3 · 版本");
   await version();
   assert.equal(await l(".revisions button").count(), 3);
   await click("保存并创建新版");
   await l(".history-box").waitFor({ state: "hidden" });
-  assert.equal((await title("版本").innerText()).trim(), "v4");
+  assert.equal((await title("版本").innerText()).trim(), "v4 · 版本");
   assert.deepEqual(errors, []);
   console.log("versions, restore, review, timing, loop, mobile passed");
   await creative(b);

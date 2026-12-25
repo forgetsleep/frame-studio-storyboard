@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import StoryStarter from "./StoryStarter.vue";
+import Dialogue from "./Dialogue.vue"
+const integrated=import.meta.env.VITE_DATA_MODE!=="demo" || import.meta.env.VITE_STUDIO_6B==="1"
+const chat=ref(integrated)
+const dialogue=ref<InstanceType<typeof Dialogue>>()
+function propose(changes:Change[]){
+ rows.value=changes
+ error.value=""
+}
+import { api,demo } from "../../api/client";
+
 import { ref, computed, onUnmounted, watch } from "vue";
 import { Sparkles } from "lucide-vue-next";
 import { type Doc, blank, documentOf } from "../../service";
@@ -82,7 +91,7 @@ async function generate() {
       ),
     );
     if (!changes.length) throw Error("当前范围没有可修改的内容");
-    if (options.provider) {
+    if (!demo || options.provider) {
       const payload = {
         instruction:
           '按要求逐条改写，返回 JSON 对象 {"values":["建议内容"]}，与 fields 等长，sec 仅数字。',
@@ -106,12 +115,7 @@ async function generate() {
         ["creative-plan", "scripts/generate", "storyboards/generate"][
           task.value
         ] || (task.value === 9 ? "prompts/generate" : "shots/refine");
-      const result = await request(
-        path,
-        payload,
-        options.model,
-        controller.signal,
-        (v) => {
+      const parseValues = (v:unknown) => {
           const arr = (v as { values: string[] }).values;
           if (
             !Array.isArray(arr) ||
@@ -125,9 +129,8 @@ async function generate() {
           )
             throw Error();
           return arr;
-        },
-        options.provider === 1,
-      );
+        };
+      const result=demo?await request(path,payload,options.model,controller.signal,parseValues,options.provider===1):parseValues(await api("/frame/assistant/tools","POST",payload));
       changes.forEach((r, i) => (r.after = result[i]));
     }
     rows.value = changes;
@@ -179,7 +182,7 @@ async function apply() {
           continue;
         }
         const s = next.shots.find((s) => s.id === c.shot);
-        if (!s || String(s[k]) !== c.before)
+        if (!s || (chat.value && s.locked) || String(s[k]) !== c.before)
           throw Error("镜头已更改，请重新生成");
         if (k === "sec") {
           if (!(+c.after >= 0.1 && +c.after <= 3600))
@@ -199,6 +202,7 @@ async function apply() {
       rows.value = rows.value.filter((r) => r.doc !== a.id);
       store.touch(a, "应用创作建议");
     }
+    if(chat.value)dialogue.value?.done(copy.length)
     emit("applied");
     notify("已应用，原稿保留在版本历史中");
   } catch (e) {
@@ -210,7 +214,9 @@ async function apply() {
 </script>
 <template>
   <section class="stack assistant">
-    <StoryStarter :project-id="doc.parent" :script-text="script ? doc.body : undefined" />
+    <Dialogue v-if="chat" :key="doc.id" ref="dialogue" :doc="doc" :chosen="chosen" :busy="busy||!!rows.length" @suggest="propose"/>
+    <button v-if="integrated && !chat" :disabled="busy || !!rows.length" @click="chat=true;error=''">← 返回镜头编辑</button>
+    <template v-if="!chat">
     <div class="row wrap">
       <select aria-label="作用范围" v-model="scope" :disabled="busy">
         <option v-for="s in scopes">{{ s }}</option>
@@ -221,7 +227,7 @@ async function apply() {
         </option>
       </select>
     </div>
-    <select aria-label="文本服务" v-model="options.provider" :disabled="busy">
+    <small v-if="!demo">使用账号 AI 设置中的模型</small><template v-else><select aria-label="文本服务" v-model="options.provider" :disabled="busy">
       <option v-for="(p, i) in providers" :value="i">{{ p }}</option>
     </select>
     <small v-if="!options.provider"
@@ -246,7 +252,7 @@ async function apply() {
       <small v-for="r in calls.slice(0, 4)"
         >{{ r.at }} · {{ r.model }} · {{ r.status }}</small
       >
-    </details>
+    </details></template>
     <textarea
       rows="4"
       v-model="input"
@@ -258,11 +264,13 @@ async function apply() {
     <button v-else class="black" @click="generate">
       <Sparkles />{{ rows.length ? "重新生成" : "生成建议" }}
     </button>
+    </template>
+    <button v-if="integrated && chat && !rows.length" class="advanced" @click="chat=false;error=''">批量处理与高级设置 ›</button>
     <strong role="alert" v-if="error">{{ error }}</strong>
     <div v-for="r in rows" class="stack field">
       <label
         ><input type="checkbox" v-model="r.checked" />{{ r.label }} ·
-        {{ actions[task] }}</label
+        {{ chat ? "建议" : actions[task] }}</label
       >
       <small>原稿　{{ r.before || "空白 / 新建" }}</small
       ><textarea rows="2" v-model="r.after" />
@@ -280,6 +288,7 @@ async function apply() {
   </section>
 </template>
 <style scoped>
+.advanced {font-size:12px;color:#66738b;align-self:flex-start;padding:6px 0}
 .assistant input:not([type="checkbox"]) {
   width: 100%;
   border: 1px solid var(--line);

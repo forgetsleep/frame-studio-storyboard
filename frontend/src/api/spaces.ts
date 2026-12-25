@@ -2,6 +2,7 @@ import { computed, ref } from "vue";
 import { api, selectSpace } from "./client";
 import { user } from "./auth";
 import { pending, loadWorkspace, workspaceRevision } from "./workspace";
+import { loadStars } from "./stars";
 import { progress } from "./assets";
 
 export type Role = "OWNER" | "ADMIN" | "MEMBER";
@@ -79,7 +80,7 @@ export async function enterSpace() {
   active.value = spaces.value.find((s) => s.id === id) || spaces.value[0];
   sessionStorage.setItem(storageKey(), active.value.id);
   selectSpace(active.value.id, user.value!.id);
-  await Promise.all([loadWorkspace(), refreshRoster(), refreshInbox()]);
+  await Promise.all([loadWorkspace(), refreshRoster(), refreshInbox(), loadStars()]);
   let refreshing = false;
   async function check() {
     if (document.hidden || leaving || refreshing) return;

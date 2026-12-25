@@ -23,6 +23,22 @@ import {
   team,
   type Ticket,
 } from "./api/spaces";
+import { useStudio } from "./store";
+const studio = useStudio();
+const workload = computed(() => {
+  const counts = new Map<string, { owned: number; review: number }>();
+  for (const m of roster.value) counts.set(m.id, { owned: 0, review: 0 });
+  for (const d of studio.d.docs) {
+    if (!d.assignment || d.status === "已完成") continue;
+    const p = studio.d.projects.find((x) => x.id === d.parent);
+    if (!p || p.archived) continue;
+    const a = counts.get(d.assignment.owner),
+      b = counts.get(d.assignment.reviewer);
+    if (a) a.owned++;
+    if (b && d.status === "审阅中") b.review++;
+  }
+  return counts;
+});
 const waiting = ref(false);
 const query = ref(""),
   menu = ref(""),
@@ -74,7 +90,9 @@ function remove(id: string, name: string, invite: boolean) {
     confirm(
       invite
         ? "确定撤销这份邀请？"
-        : "确定移除「" + name + "」？已创建的内容和评论将保留。",
+        : "确定移除「" +
+            name +
+            "」？负责与审阅的任务会变为待分派，内容和评论将保留。",
     )
   )
     void perform((invite ? "/invitations/" : "/members/") + id, "DELETE");
@@ -136,6 +154,10 @@ onUnmounted(() => clearInterval(timer));
         <div>
           <b>{{ m.displayName }}{{ user?.id === m.id ? " · 我" : "" }}</b
           ><small>{{ m.email || "未绑定邮箱" }}</small>
+          <small v-if="!m.pending"
+            >负责 {{ workload.get(m.id)?.owned }} 项 · 待审
+            {{ workload.get(m.id)?.review }} 项</small
+          >
         </div>
       </div>
       <span>{{ roleLabel[m.role] }}</span

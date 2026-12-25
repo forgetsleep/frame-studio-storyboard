@@ -28,6 +28,8 @@ export type Note = Actor & {
   attachment?: string;
   team: boolean;
   offset: number | null;
+  /** 发表时的工作稿版本；历史评论缺失为 undefined，显示“版本未知”。 */
+  version?: number;
 };
 type Feed = {
   job: string;
@@ -38,6 +40,8 @@ type Feed = {
   members: { username: string; job: string }[];
   revision: number;
   documentId: string;
+  /** 发表评论时对照的当前文档版本。 */
+  version?: number;
 };
 export const totals = reactive<Record<string, number>>({});
 const key: InjectionKey<ReturnType<typeof provideDiscussion>> = Symbol();
@@ -77,6 +81,7 @@ export function provideDiscussion(
           authorId: "",
           createdAt: c.createdAt || 0,
           offset: c.offset ?? null,
+          version: c.version,
           team: false,
           done: !!c.done,
         };
@@ -105,9 +110,16 @@ export function provideDiscussion(
   >({});
   let request = 0,
     loading = false;
+  let retry = 0;
   async function refresh() {
+    clearTimeout(retry);
     if (demo) {
       error.value = local ? "" : "请登录正式工作空间使用审阅";
+      return;
+    }
+    // 新建分镜尚未落库时先等保存完成，避免 feed 404 噪音与评论暂不可用。
+    if (!sharedSpace && !feed.value && pending.value) {
+      retry = setTimeout(resume, 600);
       return;
     }
     const turn = ++request;
@@ -151,6 +163,7 @@ export function provideDiscussion(
   onUnmounted(() => {
     window.removeEventListener("focus", resume);
     clearInterval(timer);
+    clearTimeout(retry);
     request++;
   });
   void refresh();

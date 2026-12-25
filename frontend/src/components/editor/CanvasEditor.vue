@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { demo } from "../../api/client";
 import { flush } from "../../api/workspace";
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from "vue";
+import { shallowRef, ref, computed, onMounted, onUnmounted, watch, nextTick } from "vue";
 import {
   MousePointer2,
   Hand,
@@ -26,8 +26,23 @@ import {
 import { onBeforeRouteUpdate } from "vue-router";
 import { type Shot } from "../../service";
 import { useStudio } from "../../store";
-import { notify, put, read } from "../../storage/media";
+import { notify, put, read, src } from "../../storage/media";
 import { layer, type Scene, loadImage, fit, render, encode } from "./drawing";
+import AreaPicker from './AreaPicker.vue'
+import {GripVertical} from 'lucide-vue-next'
+const offset=ref([0,0])
+function moveBar(e:PointerEvent){
+ const grip=e.currentTarget as HTMLElement
+ const bar=grip.parentElement!
+ const rect=bar.getBoundingClientRect()
+ const [x,y]=offset.value
+ grip.setPointerCapture(e.pointerId)
+ grip.onpointermove=ev=>{
+   offset.value=[x+Math.max(6-rect.left,Math.min(innerWidth-rect.right-6,ev.clientX-e.clientX)),
+   y+Math.max(6-rect.top,Math.min(innerHeight-rect.bottom-6,ev.clientY-e.clientY))]
+ }
+ grip.onlostpointercapture=()=>{grip.onpointermove=null}
+}
 const { shot } = defineProps<{ shot: Shot }>();
 const emit = defineEmits<{ save: [key: string] }>();
 const store = useStudio(),
@@ -104,6 +119,7 @@ function mark() {
   future.value = [];
 }
 function undo(redo = false) {
+  if (shot.locked) return;
   const a = redo ? future : past,
     b = redo ? past : future;
   if (!a.value.length) return;
@@ -123,20 +139,51 @@ async function insert(key: string, initial = false) {
   if (initial) selected.value = -1;
   tool.value = "选择";
 }
-async function add(key: string) {
-  if (busy.value) return;
-  busy.value = true;
-  try {
-    await insert(key);
-  } catch {
-    notify("图片无法解码");
-  } finally {
-    busy.value = false;
-  }
+const previewDialog = ref<HTMLDialogElement>();
+const candidate = shallowRef<string | File>("");
+const previewUrl = ref("");
+const ready = ref(false);
+const applying = ref(false);
+const baseIndex = computed(()=>scene.value.layers.findIndex(l=>l.kind==="图片"));
+function discard(){
+  if (candidate.value instanceof File) URL.revokeObjectURL(previewUrl.value);
+  candidate.value="";
+  previewUrl.value="";
+  ready.value=false;
 }
-async function upload(e: Event) {
+onUnmounted(discard);
+function add(input:string | File){
+  if(!input || busy.value || shot.locked || failed.value) return notify("画布暂不可编辑");
+  discard();
+  candidate.value=input;
+  previewUrl.value=input instanceof File ? URL.createObjectURL(input) : "";
+  previewDialog.value?.showModal();
+}
+async function applyPicture(overlay:boolean){
+  if(!ready.value || applying.value || shot.locked) return;
+  applying.value=true;
+  busy.value=true;
+  try{
+    const key=typeof candidate.value === "string" ? candidate.value : await store.upload(candidate.value);
+    if(!key) return;
+    const img=await loadImage(key);
+    const item=layer("图片",0,0);
+    item.key=key;
+    fit(item,img,scene.value);
+    images.set(key,img);
+    mark();
+    const idx=overlay ? scene.value.layers.length : Math.max(0,baseIndex.value);
+    scene.value.layers.splice(idx,!overlay && baseIndex.value>=0 ? 1 : 0,item);
+    selected.value=idx;
+    tool.value="选择";
+    previewDialog.value?.close();
+    notify(overlay ? "已添加新图层，可撤销" : "底图已更新，可撤销");
+  }catch{notify("图片无法读取，原画面已保留")}
+  finally{applying.value=false;busy.value=false}
+}
+function upload(e: Event) {
   const input = e.target as HTMLInputElement;
-  if (input.files?.length) await add(await store.upload(input.files[0]));
+  if (input.files?.length) add(input.files[0]);
   input.value = "";
 }
 function resize(w: number, h: number) {
@@ -167,6 +214,7 @@ function dimensions(e: Event) {
   input.value = "";
 }
 function remove() {
+  if (shot.locked) return;
   if (object.value) {
     mark();
     scene.value.layers.splice(selected.value, 1);
@@ -189,6 +237,7 @@ function point(e: PointerEvent) {
   return [(e.clientX - r.x) / scale.value, (e.clientY - r.y) / scale.value];
 }
 function down(e: PointerEvent) {
+  if (shot.locked && tool.value !== "手型") return;
   if (busy.value) return;
   area.value!.setPointerCapture(e.pointerId);
   if (tool.value === "手型") {
@@ -273,13 +322,22 @@ function up() {
 }
 async function save() {
   if (shot.locked || busy.value || failed.value) return;
+  // 未改动时不重复保存：重复点击不得重复追加图片修订。
+  if (!dirty.value) {
+    notify("画布没有未保存的修改");
+    return;
+  }
   busy.value = true;
+  // 失败回滚用：修订先本地追加、后等服务端确认；失败则撤回追加，避免重试重复建修订。
+  let key = "";
+  const prevRev = shot.rev,
+    prevCount = shot.images.length;
   try {
     const data = json(),
       out = document.createElement("canvas");
     render(out, scene.value, images);
     const preview = await encode(out);
-    const key = await put(preview);
+    key = await put(preview);
     const sceneKey = await put(new Blob([data], { type: "application/json" }));
     if (shot.locked) throw Error("画面已锁定");
     store.register(key, "画布 " + new Date().toLocaleString(), preview);
@@ -293,6 +351,18 @@ async function save() {
       notify("已保存新图片修订");
     }
   } catch (e) {
+    // 仅回滚本次追加的修订：服务端未确认，本地不得留重复修订；已上传的原图保留在素材库。
+    if (
+      key &&
+      shot.images.length > prevCount &&
+      shot.images[shot.images.length - 1] === key
+    ) {
+      shot.images.pop();
+      shot.imageHistory?.splice(shot.images.length, 1);
+      shot.rev = prevRev;
+      delete store.d.scenes[key];
+      delete store.d.sources[key];
+    }
     notify("画布未保存 · " + (e as Error).message);
   } finally {
     busy.value = false;
@@ -302,7 +372,7 @@ const layers = computed(() =>
   scene.value.layers
     .map((l, i) => ({
       label: l.text || store.d.catalog[l.key]?.name || l.kind,
-      index: i,
+      index: i, key:l.key, base:i===baseIndex.value,
     }))
     .reverse(),
 );
@@ -314,6 +384,7 @@ function selectLayer(i: number) {
 }
 defineExpose({
   busy,
+  canUndo: computed(()=>past.value.length>0),
   add,
   check,
   save,
@@ -327,6 +398,12 @@ defineExpose({
 });
 </script>
 <template>
+  <dialog class="pictureChoice" ref="previewDialog" @keydown.stop @cancel="applying && $event.preventDefault()" @close="discard">
+    <div class="row"><strong class="grow">画面预览</strong><button :disabled="applying" @click="previewDialog?.close()">取消</button></div>
+    <img v-if="candidate" :src="typeof candidate==='string'? src(candidate):previewUrl" @load="ready=true" @error="ready=false;notify('图片不可用')" alt="待使用画面"/>
+    <p>{{baseIndex>=0 ? '替换最底层图片会保留文字、标注和其他图层。' : '设为底图会把图片放在已有元素下方。'}}</p>
+    <div class="row"><button class="soft" v-if="scene.layers.length" :disabled="!ready || applying" @click="applyPicture(true)">添加为新图层</button><button class="useBase" :disabled="!ready || applying" @click="applyPicture(false)">{{baseIndex>=0?'替换底图':'设为底图'}}</button></div>
+  </dialog>
   <div
     ref="area"
     class="stage workspace"
@@ -351,7 +428,7 @@ defineExpose({
     <span v-if="busy || failed">{{ failed ? "读取失败" : "处理中…" }}</span>
   </div>
   <div class="drawcontrols">
-    <div class="row" v-if="object">
+    <div class="row" v-if="object && !shot.locked">
       <input
         v-if="object.kind === '文字'"
         aria-label="文字内容"
@@ -409,18 +486,9 @@ defineExpose({
       ><button title="下移图层" @click="move(-1)"><ArrowDown /></button>
       <button title="删除元素" @click="remove"><Trash2 /></button>
     </div>
-    <div class="row" v-if="crop && object?.key">
-      <label v-for="(t, i) in ['左', '上', '右', '下']"
-        >{{ t
-        }}<input
-          type="range"
-          min="0"
-          max="49"
-          v-model.number="object.crop[i]"
-          @pointerdown="mark"
-      /></label>
-    </div>
-    <div class="row">
+    <AreaPicker v-if="crop && object?.key && !shot.locked" title="裁剪图片 · 保留框内区域" :image="src(object.key)" :initial="object.crop" @close="crop=false" @apply="v=>{mark();object.crop=v;crop=false}"/>
+    <div class="row floatingTools" v-if="!shot.locked" :style="{transform:'translate('+offset[0]+'px,'+offset[1]+'px)'}">
+      <button title="拖动工具栏，双击复位" style="cursor:grab;touch-action:none" @pointerdown.prevent="moveBar" @dblclick="offset=[0,0]"><GripVertical/></button>
       <button
         v-for="(t, i) in tools"
         :title="t"
@@ -467,14 +535,14 @@ defineExpose({
         title="复位"
         @click="
           zoom = 1;
-          pan = [0, 0];
+          pan = [0, 0];offset=[0,0];
         "
       >
         {{ Math.round(zoom * 100) }}%</button
       ><button title="放大" @click="zoom = Math.min(5, zoom + 0.2)">
         <ZoomIn />
       </button>
-      <select aria-label="画布比例" @change="dimensions">
+      <select :disabled="shot.locked" aria-label="画布比例" @change="dimensions">
         <option value="">{{ ratio }}</option>
         <option value="1280:720">16:9</option>
         <option value="720:1280">9:16</option>
@@ -482,7 +550,7 @@ defineExpose({
         <option value="1200:900">4:3</option>
         <option>自定义</option>
       </select>
-      <label class="upload row" title="上传画面"
+      <label v-if="!shot.locked" class="upload row" title="上传画面"
         ><Upload /><input type="file" accept="image/*" @change="upload"
       /></label>
       <button
@@ -496,6 +564,13 @@ defineExpose({
   </div>
 </template>
 <style scoped>
+.pictureChoice {margin:auto;width:min(460px,94vw);border:none;border-radius:18px;padding:20px;box-shadow:0 14px 60px #1113;color:#222}
+.pictureChoice::backdrop {background:#14202d66}
+.pictureChoice img {width:100%;max-height:46vh;object-fit:contain;background:#f5f5f3;border-radius:10px;margin-top:14px}
+.pictureChoice p {font-size:13px;line-height:1.6;color:#686864}
+.pictureChoice .row:last-child button {flex:1;justify-content:center;padding:12px 4px;border-radius:9px}
+.useBase {background:#f7bd55;color:#2d1e08;font-weight:600}
+
 .workspace {
   touch-action: none;
   user-select: none;
@@ -553,3 +628,4 @@ canvas {
   }
 }
 </style>
+<style scoped>.floatingTools{position:relative;z-index:5;box-shadow:0 3px 12px #1a202512}</style>

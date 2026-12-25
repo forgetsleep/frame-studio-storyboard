@@ -39,7 +39,12 @@ public class StoryboardImages {
 
   public record Input(String model, Payload payload, boolean confirmed) {}
   public record Payload(String prompt, String ratio, int count, List<String> references,
-                        String image, String edit, String negative) {}
+                        String image, String edit, String negative, List<Double> area, String continuity, List<Double> outline,
+                        Double strength, boolean preserveLayout, String framing, String angle) {
+    public Payload(String prompt,String ratio,int count,List<String> references,String image,String edit,String negative) {
+      this(prompt,ratio,count,references,image,edit,negative,null,null,null,null,false,null,null);
+    }
+  }
 
   public boolean enabled() { return !key.get().isBlank(); }
 
@@ -89,9 +94,31 @@ public class StoryboardImages {
     return root;
   }
 
+  public void checkModel(String token) {
+    if (token == null || !token.matches("[A-Za-z0-9_.-]{20,256}"))
+      throw new ResponseStatusException(BAD_REQUEST,"请检查绘图密钥格式");
+    var url = URI.create(endpoint.toString().replace(":generateContent",""));
+    var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(12))
+        .header("x-goog-api-key",token).GET().build();
+    try {
+      var response = http.send(request, info -> new LimitedBodySubscriber(100000));
+      if (response.statusCode()!=200 || !("models/"+MODEL).equals(json.readTree(response.body()).path("name").asText()))
+        throw new ResponseStatusException(BAD_GATEWAY,"无法读取绘图模型，请检查密钥和模型权限");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new ResponseStatusException(SERVICE_UNAVAILABLE,"检测已中断");
+    } catch (IOException e) {
+      throw new ResponseStatusException(BAD_GATEWAY,"无法连接 Google 绘图服务");
+    }
+  }
+
   public String render(Input input, boolean edit) {
+    return render(input,edit,null);
+  }
+
+  public String render(Input input, boolean edit, String sessionKey) {
     if (input == null || !input.confirmed || !MODEL.equals(input.model)) throw invalid();
-    String token = key.get();
+    String token = sessionKey == null ? key.get() : sessionKey;
     if (token.isBlank()) throw new ResponseStatusException(SERVICE_UNAVAILABLE,"管理员尚未启用绘图服务");
     if (!slots.tryAcquire()) throw new ResponseStatusException(TOO_MANY_REQUESTS,"已有画面正在生成，请稍后再试");
     try {
@@ -99,8 +126,13 @@ public class StoryboardImages {
           .header("Content-Type","application/json").header("x-goog-api-key",token)
           .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body(input.payload,edit)))).build();
       var response = http.send(request, info -> new LimitedBodySubscriber(16_000_000));
-      if (response.statusCode()==429)
-        throw new ResponseStatusException(TOO_MANY_REQUESTS,"绘图额度或频率受限，请检查配额");
+      if (response.statusCode()==429) {
+        String detail = new String(response.body(),java.nio.charset.StandardCharsets.UTF_8);
+        boolean noFreeQuota = detail.contains("free_tier") && detail.contains("limit: 0,");
+        throw new ResponseStatusException(TOO_MANY_REQUESTS, noFreeQuota
+            ? "当前 Google 项目免费生图额度为 0，请在 AI Studio 核对计费项目或更换有额度的密钥"
+            : "绘图额度或频率受限，请检查配额");
+      }
       if (response.statusCode()!=200)
         throw new ResponseStatusException(BAD_GATEWAY,"绘图服务拒绝请求，请检查模型权限和计费设置");
       var result = json.readTree(response.body());

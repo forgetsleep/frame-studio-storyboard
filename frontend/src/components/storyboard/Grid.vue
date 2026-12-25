@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { collaborative } from "../../api/creationMode";
 import { computed, ref, type Component } from "vue";
 import {
   Sparkles,
@@ -11,6 +12,8 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Lock,
   Unlock,
 } from "lucide-vue-next";
@@ -35,6 +38,8 @@ const { doc: a } = defineProps<{
   change: (s: Shot, k: keyof typeof fields, v: string) => void;
   add: (i: number, s?: Shot) => void;
   remove: (ids: string[]) => void;
+  save: () => void;
+  move: (i: number, delta: number) => void;
 }>();
 const panel = defineModel<number>("panel", { required: true });
 const chosen = defineModel<string[]>("chosen", { required: true });
@@ -45,6 +50,8 @@ const editing = defineModel<string>("editing", { required: true });
 const store = useStudio(),
   over = ref(-1),
   shots = computed(() => a.shots);
+const expanded = ref<Record<string,boolean>>({});
+const optional = ["cast","sound","sub","dialogue"];
 const keys = computed(() => a.order.filter((k) => !a.hidden.includes(k)));
 const img = (s: Shot) => s.images[s.rev];
 </script>
@@ -70,6 +77,9 @@ const img = (s: Shot) => s.images[s.rev];
           a.selected = s.id;
           more = s.id;
         "
+        :aria-current="s.id === a.selected ? 'true' : undefined"
+        :aria-label="'镜头 ' + (i + 1) + '：' + (s.title || '未命名镜头')"
+        :data-shot-index="i + 1"
         @click="a.selected = s.id"
         :draggable="!locked"
         @dragstart="drag = s.id"
@@ -99,7 +109,7 @@ const img = (s: Shot) => s.images[s.rev];
           >
             {{ chosen.includes(s.id) ? "✓" : "" }}
           </button>
-          <img v-if="img(s)" :src="src(img(s))" draggable="false" /><button
+          <img v-if="img(s)" :src="src(img(s))" draggable="false" loading="lazy" /><button
             v-else
             @click="
               a.selected = s.id;
@@ -111,12 +121,13 @@ const img = (s: Shot) => s.images[s.rev];
           <button
             v-if="!locked && !selection"
             class="openFrame"
-            title="编辑镜头"
+            title="编辑镜头" aria-label="画面设计"
             @click.stop="focus(s)"
           >
-            <Maximize />编辑
+            <Maximize />画面设计
           </button>
-          <CommentBadge :id="s.id" @click.stop="emit('review', s.id)" />
+          <span class="shotNumber" aria-hidden="true">{{ i + 1 }}</span>
+          <CommentBadge v-if="collaborative" :id="s.id" @click.stop="emit('review', s.id)" />
           <div :class="['hover', { show: selection || more === s.id }]">
             <input
               v-if="!locked"
@@ -132,7 +143,7 @@ const img = (s: Shot) => s.images[s.rev];
             >
               <Ellipsis /></button
             ><button
-              v-show="!counts.get(s.id)"
+              v-if="collaborative && !counts.get(s.id)"
               title="进入镜头审阅"
               @click.stop="emit('review', s.id)"
             >
@@ -157,6 +168,22 @@ const img = (s: Shot) => s.images[s.rev];
               >
                 <Plus />插入</button
               ><button
+                :disabled="i === 0"
+                @click.stop="
+                  move(i, -1);
+                  more = '';
+                "
+              >
+                <ChevronUp />上移</button
+              ><button
+                :disabled="i === shots.length - 1"
+                @click.stop="
+                  move(i, 1);
+                  more = '';
+                "
+              >
+                <ChevronDown />下移</button
+              ><button
                 @click.stop="
                   remove([s.id]);
                   more = '';
@@ -167,17 +194,18 @@ const img = (s: Shot) => s.images[s.rev];
             >
           </div>
         </div>
-        <div v-if="!table && revisions" class="row revision">
+        <div v-if="!table" class="row revision">
           <button
             title="从素材库选择画面"
             :disabled="locked || s.locked"
-            @click="panel = 3"
+            @click="a.selected = s.id; panel = 3"
           >
-            <ImagePlus />图像</button
-          ><button
+            <ImagePlus />选素材</button
+          ><template v-if="revisions || s.images.length>1"><button
             title="上一图片修订"
             :disabled="locked || s.locked || !s.rev"
             @click="
+              save();
               s.rev--;
               store.touch(a);
             "
@@ -188,15 +216,17 @@ const img = (s: Shot) => s.images[s.rev];
             title="下一图片修订"
             :disabled="locked || s.locked || s.rev >= s.images.length - 1"
             @click="
+              save();
               s.rev++;
               store.touch(a);
             "
           >
             <ChevronRight /></button
-          ><button
+          ></template><button v-if="revisions || s.locked || a.selected===s.id"
             :title="s.locked ? '解锁画面' : '锁定画面'"
             :disabled="locked"
             @click="
+              save();
               s.locked = !s.locked;
               store.touch(a);
             "
@@ -204,13 +234,14 @@ const img = (s: Shot) => s.images[s.rev];
             <Lock v-if="s.locked" /><Unlock v-else />
           </button>
         </div>
+        <button class="betweenShots" v-if="!table && !locked && !selection" :aria-label="'在镜头 '+(i+1)+' 后插入空镜头'" title="在后面插入镜头" @click.stop="add(i+1)">+</button>
         <div v-if="!table && !notes" class="captionRow">
           <b>{{ i + 1 }}</b
           ><span>{{ s.title || "未命名镜头" }}</span
           ><small>{{ s.sec }} 秒</small>
         </div>
         <div v-if="notes || table" class="data" @focusout="editing = ''">
-          <label v-for="k in keys" :key="k" :title="fields[k]"
+          <label v-for="k in keys" :key="k" :title="fields[k]" v-show="table || expanded[s.id] || !optional.includes(k) || !!s[k]"
             ><template v-if="!table"
               ><span v-if="k === 'title'">{{ i + 1 }}.</span
               ><component v-else :is="icons[k]"
@@ -238,6 +269,10 @@ const img = (s: Shot) => s.images[s.rev];
               "
             /><span v-if="k === 'sec'">秒</span></label
           >
+          <button v-if="!table && keys.some(k => optional.includes(k) && !s[k])"
+            class="extraFields" :aria-expanded="!!expanded[s.id]" @click="expanded[s.id] = !expanded[s.id]">
+            {{ expanded[s.id] ? '收起空白字段 −' : '更多镜头信息 ＋' }}
+          </button>
         </div>
         <button
           v-if="!table && generator && !selection"
@@ -264,6 +299,11 @@ const img = (s: Shot) => s.images[s.rev];
 </template>
 
 <style scoped>
+.frame{position:relative}
+.frame .betweenShots{position:absolute;right:-11px;top:12%;z-index:3;opacity:0;pointer-events:none;border:1px solid #ddd;background:white;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;padding:0;box-shadow:0 2px 7px #0002}
+.frame:hover .betweenShots,.frame .betweenShots:focus-visible{opacity:1;pointer-events:auto}
+.frame .betweenShots:hover{background:#242424;color:white}
+.frame .revision{flex-wrap:wrap;height:auto;min-height:26px}
 .pic .openFrame {
   position: absolute;
   bottom: 8px;
@@ -281,4 +321,9 @@ const img = (s: Shot) => s.images[s.rev];
 .pic .openFrame:hover {
   background: #111;
 }
+</style>
+
+<style scoped>
+.shotNumber{position:absolute;left:8px;top:8px;z-index:2;min-width:26px;height:26px;padding:0 7px;display:grid;place-items:center;border-radius:999px;background:rgba(22,22,23,.78);color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;pointer-events:none}
+.frame.selected .shotNumber{background:var(--accent,#315bdb)}
 </style>
