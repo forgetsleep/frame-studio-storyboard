@@ -143,7 +143,6 @@ undoStack.value = [snap()];
 onUnmounted(() => clearTimeout(timer));
 function edited() {
   store.touch(props.doc);
-  backupDraft();
   const now = snap();
   const last = undoStack.value.at(-1)!;
   if (
@@ -168,7 +167,6 @@ function restore(s: Snap) {
   props.doc.visual = s.visual;
   props.doc.dual = s.dual;
   store.touch(props.doc);
-  backupDraft();
 }
 function undo() {
   if (undoStack.value.length < 2) return;
@@ -181,50 +179,7 @@ function redo() {
   undoStack.value.push(s);
   restore(s);
 }
-// 本地草稿：输入即备份，保存成功后清除；打开时若与服务器稿不同提示恢复。
-const draftKey =
-  "huijing-script-draft-" + (user.value?.id || "demo") + "-" + props.doc.id;
-const recovered = ref<(Snap & { at: number }) | null>(null);
-try {
-  const saved = JSON.parse(localStorage.getItem(draftKey) || "null");
-  if (
-    saved &&
-    (saved.body !== props.doc.body ||
-      saved.visual !== props.doc.visual ||
-      saved.dual !== props.doc.dual)
-  )
-    recovered.value = saved;
-} catch {}
-watch(saveStatus, (v) => {
-  if (v === "已保存" && !pending.value && !recovered.value) {
-    try {
-      if (localStorage.getItem(draftKey) === lastDraft)
-        localStorage.removeItem(draftKey);
-    } catch {}
-  }
-});
-let lastDraft = "";
-function backupDraft() {
-  try {
-    localStorage.setItem(
-      draftKey,
-      (lastDraft = JSON.stringify({ ...snap(), at: Date.now() })),
-    );
-  } catch {}
-}
-function discardRecovered() {
-  recovered.value = null;
-  localStorage.removeItem(draftKey);
-}
-function applyRecovered() {
-  if (!recovered.value) return;
-  if (review.value) return;
-  props.doc.dual = recovered.value.dual;
-  props.doc.body = recovered.value.body;
-  props.doc.visual = recovered.value.visual;
-  recovered.value = null;
-  edited();
-}
+// 11.1-A：本地草稿统一由 api/drafts + workspace 保存引擎处理（含旧版草稿兼容），此处不再有第二套恢复弹窗。
 const chars = computed(
   () =>
     props.doc.body.replace(/\s/g, "").length +
@@ -308,13 +263,6 @@ function cancelPreview() {
         {{ chars }} 字，修改自动保存。</small
       >
     </div>
-    <p v-if="recovered && !review" class="script-stale" role="status">
-      发现未保存的本地草稿（{{
-        new Date(recovered.at).toLocaleString()
-      }}），与当前稿不同。
-      <button @click="applyRecovered">恢复草稿</button>
-      <button @click="discardRecovered">放弃草稿</button>
-    </p>
     <p v-if="stale.length" class="script-stale" role="status">
       脚本已修改，以下已拆分镜可能受影响（不会自动改镜头）：
       <button v-for="a in stale" :key="a.id" @click="$emit('open', a)">

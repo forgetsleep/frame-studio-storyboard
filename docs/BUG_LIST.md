@@ -63,3 +63,14 @@ Mac npm run build、test:unit 通过。mvn -o test 91 项，87 通过、4 跳过
 3. studio9b.mjs 硬编码 `channel: "chrome"`，VM 无 Google Chrome 未跑，待 Mac 实机复跑（9E-1 遗留）。
 4. 评论版本戳与快照名差一位（提交 v1 后意见打 v2）为设计一致语义，见 docs/9E-TEST-REPORT.md；
    如用户心智更认快照名，请 Codex 裁决是否改戳源。
+
+## 11.1-R 本轮发现并已修复（仅 VM）
+1. IDB put 成功后事务 abort 仍报本机已保存且无记录（Codex 探针）。修复：
+   事务 complete 才确认，abort/error 进 localStorage 兜底并回读，双失败
+   failed 且保留旧副本，串行队列+seq 守卫。
+2. legacy 旧稿伪造基线可静默覆盖；离线新建文档找不回；恢复提示后编辑可被
+   旧稿覆盖。修复：可信基线记录+恢复全量复检，无基线仅供导出。
+3. 个人空间归档只读可直连 API 绕过。修复：checkArchived 个人空间同样执行。
+4. 孤立镜头让整空间读取/policy NPE 500。修复：跳过下发/校验，行保留。
+5. 「本机已保存」含已保存子串，断网/冲突误读；恢复横条拦截画布点击。
+   修复：改「本机草稿已存」；横条 pointer-events:none、按钮 auto。

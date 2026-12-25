@@ -1,7 +1,11 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 assert.equal(process.env.FRAME_ISOLATED_TEST, "yes", "仅可在隔离测试实例运行");
-const b = await chromium.launch({ channel: "chrome" });
+const b = await chromium.launch(
+  process.env.FRAME_BROWSER_PATH
+    ? { executablePath: process.env.FRAME_BROWSER_PATH }
+    : { channel: process.env.FRAME_BROWSER_CHANNEL || "chrome" },
+);
 const url = "http://127.0.0.1:5270";
 async function account(n) {
   const p = await b.newPage({
@@ -70,7 +74,7 @@ const save=async(name,mode)=>{
  await p.getByPlaceholder('项目名称').fill(name)
  await button(mode).click()
  if(mode==='导入脚本')await p.getByPlaceholder(/粘贴已有脚本/).fill("第一幕 海边迎接日出")
- await p.getByText(/更多设置/).first().click()
+ if (!(await p.locator('details.more9').evaluate(e=>e.open))) await p.getByText(/更多设置/).first().click()
  await p.locator('.covers9 button').nth(2).click()
  await p.locator('.fields9 input[type=date]').fill('2027-01-01')
  await snap('new')

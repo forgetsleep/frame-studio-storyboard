@@ -148,3 +148,7 @@ Mac npm run build、test:unit 通过。mvn -o test 91 项，87 通过、4 跳过
 
 ## Mac 复核 9E · 2026-12-24
 按 9E-1 再 9E-2 合入。隔离 Chrome 两组各 6 项通过，9D 14+8、9C、9B 回归通过，构建及单测通过，Maven 93 通过 4 跳过。证据 Code-Studio/review9e。下一步 docs/10-START.md。注意无版本戳的历史评论目前显示 v1，需改为未知。MySQL V12 未验。
+
+## 11.1-R 数据安全返修（Muse，2026-12-25，仅 VM）
+只修 A：草稿事务语义、恢复复检、个人归档、孤立镜头；T01-T20 与回归见
+docs/muse111r/TEST_REPORT.md。C 视觉未带入。

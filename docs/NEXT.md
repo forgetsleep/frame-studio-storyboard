@@ -27,3 +27,9 @@ Mac npm run build、test:unit 通过。mvn -o test 91 项，87 通过、4 跳过
 
 ## Mac 复核 9E · 2026-12-24
 按 9E-1 再 9E-2 合入。隔离 Chrome 两组各 6 项通过，9D 14+8、9C、9B 回归通过，构建及单测通过，Maven 93 通过 4 跳过。证据 Code-Studio/review9e。下一步 docs/10-START.md。注意无版本戳的历史评论目前显示 v1，需改为未知。MySQL V12 未验。
+
+## 2026-12-25 11.1-R 已交付（仅 VM），下一步 Codex 检查
+R1→R2→R3→R4 增量包（基线 11.1-A）或 FINAL 全量包（基线 11.1-START）
+二选一应用，勿重复。Mac 复核：Chrome 探针 muse-111r-abort.mjs
+（FRAME_BROWSER_CHANNEL=chrome）、隔离 muse-111r/muse-111、mvn 全量、
+MySQL V12 隔离演练。C 视觉仍独立预览，待 Julian 选方向。

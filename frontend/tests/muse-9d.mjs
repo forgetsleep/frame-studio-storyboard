@@ -60,13 +60,13 @@ async function waitSaved(label) {
       return !el || el.textContent?.includes("已保存");
     },
     null, { timeout: 15000 },
-  ).catch(() => { throw Error(label + " 未出现已保存，当前状态=" + document.querySelector(".sync-state")?.textContent); });
+  ).catch(async () => { throw Error(label + " 未出现已保存，当前状态=" + (await statusText())); });
 }
 async function waitNotSaved(label) {
   await p.waitForFunction(
     () => /未保存|失败|冲突/.test(document.querySelector(".sync-state")?.textContent || ""),
     null, { timeout: 15000 },
-  ).catch(() => { throw Error(label + " 应显示未保存，当前状态=" + document.querySelector(".sync-state")?.textContent); });
+  ).catch(async () => { throw Error(label + " 应显示未保存，当前状态=" + (await statusText())); });
 }
 let boardDocId = "";
 async function apiBoard() {
@@ -270,7 +270,8 @@ try {
     await waitNotSaved("A9-offline");
     assert.ok(!(await statusText()).includes("已保存"), "断网时绝不能显示已保存");
     await ctx.setOffline(false);
-    await btn("重试").click();
+    // 11.1-A：联网后自动重试，可能已保存；重试按钮在则点，不在则直接断言落库。
+    await btn("重试").click({ timeout: 3000 }).catch(() => {});
     await waitSaved("A9-retry");
     assert.equal((await apiBoard()).shots[0].title, "断网编辑");
   });

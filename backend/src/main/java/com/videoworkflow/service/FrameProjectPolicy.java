@@ -83,7 +83,12 @@ public class FrameProjectPolicy {
         }
       }
     }
-    if (!space.team()) return;
+    if (!space.team()) {
+      // 11.1-R：归档只读对个人空间同样生效（此前仅团队空间校验，直连 API 可改归档内容）。
+      // 已完成保护仍仅团队空间：个人空间无审批负担，负责人可直接编辑。
+      checkArchived(input, projects, docs, shots);
+      return;
+    }
     String actor = auth.current().id;
     boolean admin = !"MEMBER".equals(access.role(space));
     Set<String> managed = new HashSet<>(), editable = new HashSet<>(), approval = new HashSet<>();
@@ -141,55 +146,21 @@ public class FrameProjectPolicy {
     }
     // 归档项目与已完成文档的保护对所有人（含空间管理员/项目负责人）生效：
     // 只读内容只能先恢复归档，或先由审批人把已完成文档转回制作中，再编辑。
-    Map<String,ObjectNode> originals = new HashMap<>();
-    for (var doc : docs.values()) {
-      var data = parse(doc.content);
-      data.putArray("shots");
-      originals.put(doc.clientId, data);
-    }
-    for (var shot : shots.values())
-      originals.get(shot.document.clientId).withArray("shots").add(parse(shot.content));
+    Map<String,ObjectNode> originals = originals(docs, shots);
+    checkArchived(input, projects, docs, shots);
     Set<String> archived = archivedProjects(projects);
-    for (var data : input.projects()) {
-      String id = data.path("id").asText();
-      var prior = projects.get(id);
-      if (prior == null || !archived.contains(id)) continue;
-      var original = parse(prior.content);
-      boolean onlyArchiveToggle =
-          Objects.equals(data.path("leaderId").asText(""), Objects.toString(prior.leaderId, ""))
-          && ids(data.path("participantIds")).equals(prior.participants)
-          && approvers(data).equals(approvers(original))
-          && List.of("name","parent","brief","coverAssetId","platform","seconds","deadline","coverPreset")
-              .stream().allMatch(key -> original.path(key).equals(data.path(key)));
-      permit(onlyArchiveToggle, "已归档项目为只读，请先恢复归档");
-    }
-    for (String id : missing)
-      permit(!archived.contains(id), "已归档项目为只读，无法删除");
-    Set<String> inputDocIds = new HashSet<>();
-    for (var data : input.docs()) inputDocIds.add(data.path("id").asText());
     for (var data : input.docs()) {
       String id = data.path("id").asText(), target = data.path("parent").asText();
       var before = originals.get(id);
-      if (before == null) {
-        permit(!archived.contains(target), "已归档项目为只读，无法新建文档");
+      if (before == null || archived.contains(target) || archived.contains(before.path("parent").asText()))
         continue;
-      }
-      String from = before.path("parent").asText();
-      if (archived.contains(target) || archived.contains(from)) {
-        permit(body(before).equals(body(data))
-            && before.path("status").equals(data.path("status")), "已归档项目为只读，请先恢复归档");
-        continue;
-      }
       if ("已完成".equals(before.path("status").asText())) {
         if (!"已完成".equals(data.path("status").asText()))
-          permit(approval.contains(from), "已完成文档须由审批人或负责人转回制作中");
+          permit(approval.contains(before.path("parent").asText()), "已完成文档须由审批人或负责人转回制作中");
         else
           permit(body(before).equals(body(data)), "已完成文档为只读，请先转回制作中再编辑");
       }
     }
-    for (var old : originals.values())
-      if (!inputDocIds.contains(old.path("id").asText()))
-        permit(!archived.contains(old.path("parent").asText()), "已归档项目为只读，无法删除文档");
     if (admin) return;
     for (var data : input.docs()) {
       String id = data.path("id").asText(), target = data.path("parent").asText();
@@ -215,6 +186,62 @@ public class FrameProjectPolicy {
     }
     for (var old : originals.values())
       permit(managed.contains(old.path("parent").asText()), "仅项目负责人或管理员可删除文档");
+  }
+
+
+  private Map<String,ObjectNode> originals(Map<String,FrameDocument> docs, Map<String,FrameShot> shots) {
+    Map<String,ObjectNode> originals = new HashMap<>();
+    for (var doc : docs.values()) {
+      var data = parse(doc.content);
+      data.putArray("shots");
+      originals.put(doc.clientId, data);
+    }
+    for (var shot : shots.values()) {
+      var owner = originals.get(shot.document.clientId);
+      if (owner != null) owner.withArray("shots").add(parse(shot.content)); // 孤立镜头跳过，不 500
+    }
+    return originals;
+  }
+
+  /** 归档（含祖先继承）只读：仅允许归档开关本身，其余项目/文档变更与删除一律拒绝。 */
+  private void checkArchived(FrameState input, Map<String,FrameProject> projects,
+      Map<String,FrameDocument> docs, Map<String,FrameShot> shots) {
+    Map<String,ObjectNode> originals = originals(docs, shots);
+    Set<String> archived = archivedProjects(projects);
+    if (archived.isEmpty()) return;
+    Set<String> missing = new HashSet<>(projects.keySet());
+    for (var data : input.projects()) {
+      String id = data.path("id").asText();
+      missing.remove(id);
+      var prior = projects.get(id);
+      if (prior == null || !archived.contains(id)) continue;
+      var original = parse(prior.content);
+      boolean onlyArchiveToggle =
+          Objects.equals(data.path("leaderId").asText(""), Objects.toString(prior.leaderId, ""))
+          && ids(data.path("participantIds")).equals(prior.participants)
+          && approvers(data).equals(approvers(original))
+          && List.of("name","parent","brief","coverAssetId","platform","seconds","deadline","coverPreset")
+              .stream().allMatch(key -> original.path(key).equals(data.path(key)));
+      permit(onlyArchiveToggle, "已归档项目为只读，请先恢复归档");
+    }
+    for (String id : missing)
+      permit(!archived.contains(id), "已归档项目为只读，无法删除");
+    Set<String> inputDocIds = new HashSet<>();
+    for (var data : input.docs()) inputDocIds.add(data.path("id").asText());
+    for (var data : input.docs()) {
+      String id = data.path("id").asText(), target = data.path("parent").asText();
+      var before = originals.get(id);
+      if (before == null) {
+        permit(!archived.contains(target), "已归档项目为只读，无法新建文档");
+        continue;
+      }
+      if (archived.contains(target) || archived.contains(before.path("parent").asText()))
+        permit(body(before).equals(body(data))
+            && before.path("status").equals(data.path("status")), "已归档项目为只读，请先恢复归档");
+    }
+    for (var old : originals.values())
+      if (!inputDocIds.contains(old.path("id").asText()))
+        permit(!archived.contains(old.path("parent").asText()), "已归档项目为只读，无法删除文档");
   }
 
   private ObjectNode body(ObjectNode doc) {

@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { api, selectSpace } from "./client";
 import { user } from "./auth";
-import { pending, loadWorkspace, workspaceRevision } from "./workspace";
+import { pending, conflict, failed, loadWorkspace, workspaceRevision } from "./workspace";
 import { loadStars } from "./stars";
 import { progress } from "./assets";
 
@@ -52,8 +52,10 @@ const storageKey = () => "frame-space-" + user.value!.id;
 let leaving = false;
 export function canLeave() {
   if (leaving) return false;
-  if (pending.value || progress.value >= 0) {
-    alert("正在保存或上传，请完成后再切换。如保存失败，请先备份修改。");
+  if (pending.value || conflict.value || failed.value || progress.value >= 0) {
+    alert(conflict.value
+      ? "有保存冲突，本地修改只在本机草稿中。请先下载副本或重新加载服务器内容后再切换。"
+      : "正在保存或上传，请完成后再切换。如保存失败，本地草稿已保留，请先确认后再切换。");
     return false;
   }
   return (

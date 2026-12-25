@@ -88,7 +88,7 @@ store.d.docs.push(script, board);
 async function saved() {
   await delay(20);
   for (let i = 0; i < 100 && app.pending.value; i++) await delay(50);
-  assert.equal(app.status.value, "已保存");
+  assert.match(app.status.value, /^已保存 · 服务器已同步 \d{2}:\d{2}$/);
 }
 await saved();
 store.d.docs[1].shots.reverse();

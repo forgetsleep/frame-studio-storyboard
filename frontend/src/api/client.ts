@@ -13,6 +13,8 @@ export function selectSpace(id: string, userId: string) {
   actor = userId;
   space = id;
 }
+export const actorId = () => actor;
+export const spaceId = () => space;
 export async function api<T>(
   path: string,
   method = "GET",

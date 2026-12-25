@@ -11,3 +11,10 @@
 
 ## Mac 10.0 RC1 最终复核
 A 后 B。Chrome 10A 5/5、10B 9/9、9B–9E 通过。三份导出 MP4 从磁盘解码，1280×720 各 4 秒。浏览器套件启动后将计时器改为等价全局写法，最终 build、unit 与 mvn -o test 通过，98 项 94 通过 4 跳过。见 Code-Studio/review10。MySQL V12、真实 AI、数百镜未验。390 宽密集编号仍有裁切。下一阶段执行 docs/10.1-START.md。
+
+## 11.1-R 已知未修复
+1. MySQL V12 未隔离验证（步骤见 docs/muse111r/DATABASE_REVIEW.md）。
+2. 退出登录保留本机草稿（同账号恢复预期）；共用电脑建议加清除选项。
+3. 整空间 PUT 粒度未改，文档/镜头粒度合并为设计稿待裁决
+   （docs/muse111r/CONFLICT_STRATEGY.md）。
+4. 评论发表不校验归档/已完成，语义待定；运镜/转场属 11.2 未动。

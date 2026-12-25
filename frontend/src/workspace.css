@@ -424,3 +424,13 @@ dialog::backdrop{background:rgba(20,22,19,.42)}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}
 }
+
+/* 11.1-A 冲突与恢复：不挡编辑区，底部安静横条 + 差异对话框 */
+.recovery-bar{position:fixed;z-index:99998;bottom:18px;left:50%;transform:translateX(-50%);display:grid;gap:8px;max-width:min(94vw,760px);pointer-events:none}
+.recovery-item{background:#23242b;color:#fff;padding:12px 16px;border-radius:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;box-shadow:0 12px 32px #0003;font-size:13px}
+.recovery-item button{color:inherit;text-decoration:underline;pointer-events:auto}
+.conflict-dialog{position:fixed;inset:0;z-index:100000;background:#14161c66;display:grid;place-items:center;padding:16px}
+.conflict-card{background:#fff;color:#181a20;border-radius:14px;max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:20px}
+.conflict-card ul{padding-left:20px}
+.conflict-card .row{justify-content:flex-end;gap:8px;flex-wrap:wrap}
+@media (max-width:740px){.recovery-bar{left:12px;right:12px;transform:none}}

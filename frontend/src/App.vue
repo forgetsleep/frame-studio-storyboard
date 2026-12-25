@@ -361,22 +361,36 @@ function create() {
   store.log("新建" + modal.value + " · " + name.value);
   modal.value = "";
 }
-import { conflict, workspaceRevision } from "./api/workspace";
+import {
+  conflict, conflictInfo, recovery, checkRecovery, applyRecovery,
+  discardRecovery, workspaceRevision, workspaceId,
+} from "./api/workspace";
+import { diffPayload, downloadCopy, payloadOf } from "./api/drafts";
+const showDiff = ref(false);
+const conflictDiff = computed(() => {
+  const info = conflictInfo.value;
+  if (!info) return [];
+  const server = new Map(info.serverDocs.map((x) => [x.id, x]));
+  return info.localDocs.flatMap((local) => {
+    if (!local) return [];
+    const lines = diffPayload(server.get(local.id), local);
+    return lines.length ? [{ name: local.name, lines }] : [];
+  });
+});
 function downloadConflict() {
-  const file = new Blob(
-    [JSON.stringify({ revision: workspaceRevision(), data: d }, null, 2)],
-    { type: "application/json" },
-  );
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = "未保存工作区-" + Date.now() + ".json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  const info = conflictInfo.value;
+  downloadCopy("保存冲突本地副本", workspaceId(), workspaceRevision(),
+    info ? info.localDocs : d.docs.map((x) => payloadOf(x)));
+}
+function downloadRecovery(item: (typeof recovery.value)[number]) {
+  downloadCopy("本地草稿副本 · " + item.record.docName, workspaceId(),
+    item.record.baseRevision, [item.record.payload]);
 }
 function reloadConflict() {
-  if (confirm("放弃本页尚未保存的修改并加载服务器版本？请先下载本地草稿。"))
+  if (confirm("重新加载服务器内容？本地修改已保留在本机草稿中，基线变化时只能下载手工提取，不会直接回写。"))
     location.reload();
 }
+onMounted(() => { if (!demo) void checkRecovery(d, { canEdit: (pid) => rights(projectOf(pid)).edit }); });
 function archive(id: string) {
   const p = d.projects.find((a) => a.id === id)!;
   // 10.2：归档/恢复先确认，避免误点把在用项目归档为只读
@@ -401,7 +415,7 @@ function archive(id: string) {
       style="
         position: fixed;
         z-index: 99999;
-        bottom: 18px;
+        top: 76px;
         left: 50%;
         transform: translateX(-50%);
         background: #23242b;
@@ -409,17 +423,44 @@ function archive(id: string) {
         padding: 16px;
         border-radius: 12px;
         max-width: 94vw;
-        width: max-content;
+        width: max-content;pointer-events:none;
       "
     >
-      保存冲突 · 本地改动尚未提交，请下载草稿后再刷新。
-      <button style="color: inherit" @click="downloadConflict">
-        下载本地草稿</button
-      ><button style="color: inherit" @click="reloadConflict">
+      保存冲突 · 本地改动尚未提交，服务器内容未被覆盖。
+      <button style="color: inherit;pointer-events:auto" @click="showDiff = true">查看差异</button
+      ><button style="color: inherit;pointer-events:auto" @click="downloadConflict">
+        下载本地副本</button
+      ><button style="color: inherit;pointer-events:auto" @click="reloadConflict">
         加载最新版本
       </button>
     </div></Teleport
   >
+  <Teleport to="body">
+    <div v-if="showDiff && conflict" class="conflict-dialog" role="dialog" aria-label="保存冲突差异">
+      <div class="conflict-card">
+        <h3>保存冲突 · 差异</h3>
+        <p>服务器已更新到 r{{ conflictInfo?.serverRevision }}，你的修改保留在本机。以下按文档与镜头列出不同，确认后再决定下载副本或重新加载。</p>
+        <div v-if="!conflictDiff.length">未发现文字差异（可能只有顺序或状态变化）。</div>
+        <section v-for="group in conflictDiff" :key="group.name">
+          <h4>{{ group.name }}</h4>
+          <ul><li v-for="line in group.lines" :key="line">{{ line }}</li></ul>
+        </section>
+        <div class="row">
+          <button @click="downloadConflict">下载本地副本</button>
+          <button @click="reloadConflict">加载最新版本</button>
+          <button class="black" @click="showDiff = false">继续编辑（不覆盖）</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="recovery.length && !conflict" class="recovery-bar" role="status">
+      <div v-for="item in recovery" :key="item.record.key" class="recovery-item">
+        <span>发现未保存的本地草稿「{{ item.record.docName }}」（{{ new Date(item.record.editedAt).toLocaleString() }}）。{{ item.reason }}。</span>
+        <button v-if="item.canApply" @click="applyRecovery(item, d, { canEdit: (pid) => rights(projectOf(pid)).edit })">恢复草稿</button>
+        <button @click="downloadRecovery(item)">下载副本</button>
+        <button @click="discardRecovery(item)">放弃草稿</button>
+      </div>
+    </div>
+  </Teleport>
   <div class="shell" :class="{ homeLayout }" @click="menu = false">
     <div
       v-if="demo || status"
@@ -428,7 +469,7 @@ function archive(id: string) {
       role="status"
     >
       {{ demo ? "本地演示模式" : status }}
-      <button v-if="failed && !conflict" @click="schedule(d, true)">
+      <button v-if="failed && !conflict" @click="schedule(d, true, false)">
         重试
       </button>
     </div>
@@ -518,7 +559,7 @@ function archive(id: string) {
         }}<b v-if="i === 2 && team && unreadCount">{{ unreadCount }}</b>
       </button>
       <template v-if="!demo">
-        <button class="navItem" :class="{active:hub&&hubView==='list'}" @click="showHub('list')"><Folder/>全部项目<small v-if="homeLayout">{{ activeProjects.length }}</small></button>
+        <button class="navItem" aria-label="全部项目" :class="{active:hub&&hubView==='list'}" @click="showHub('list')"><Folder/>全部项目<small v-if="homeLayout">{{ activeProjects.length }}</small></button>
         <button class="navItem" :class="{active:hub&&hubView==='stars'}" @click="showHub('stars')"><Star/>星标项目</button>
         <button v-if="team" class="navItem" :class="{active:hub&&hubView==='tasks'}" @click="showHub('tasks')"><CheckCircle2/>任务分工</button>
         <button class="navItem" :class="{active:hubView==='documents'}" @click="showHub('documents')"><FileText/>全部文档</button>

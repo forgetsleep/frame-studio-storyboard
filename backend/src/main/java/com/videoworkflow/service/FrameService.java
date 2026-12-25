@@ -82,8 +82,11 @@ public class FrameService {
       docs.put(doc.id, data);
     }
     for (var shot : items.load(FrameShot.class, space).values()) {
+      // 孤立镜头（所属文档已不存在）跳过下发，不让整空间读取 500；行保留待人工清理。
+      var owner = docs.get(shot.document.id);
+      if (owner == null) continue;
       discussion.migrate(shot,shot.document.clientId,shot.clientId);
-      docs.get(shot.document.id).withArray("shots").add(parse(shot.content));
+      owner.withArray("shots").add(parse(shot.content));
     }
     docs.values().forEach(d->discussion.project(space,d));
     var preferences = parse(space.preferences);

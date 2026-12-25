@@ -211,3 +211,21 @@ A 后 B。Chrome 10A 5/5、10B 9/9、9B–9E 通过。三份导出 MP4 从磁盘
 
 ## Mac 10.6 已合入
 详见 docs/NIGHT-REVIEW.md，证据 Code-Studio/night/evidence。studio9b 修正操作步骤后单独通过。
+
+## 2026-12-25 Muse 11.1-R 数据安全返修（仅 VM，未同步 Mac 正式项目）
+基线 11.1-START + 11.1-A（不含 C 视觉，C 保持预览独立），独立副本
+~/workspace/frame-studio-111r/。Codex 返修指令：11.1 暂缓合并，只修 A。
+R1 drafts.ts 事务 complete 才确认、abort/error 关连接进兜底、双失败明确
+未保存不删旧副本、串行队列+seq 守卫、保存时间=落盘时刻、标签区分
+本机草稿已存/服务器已同步/未保存；探针 muse-111r-abort.mjs 红→绿 6/6
+（VM Chromium 等价，Mac 用 FRAME_BROWSER_CHANNEL=chrome 复跑）。
+R2 恢复复检（账户/空间/权限/归档/已完成/基线/提示后编辑）、无基线旧稿
+仅供导出、离线新建可找回、冲突快照、有界重试、旧响应守卫；设计见
+docs/muse111r/CONFLICT_STRATEGY.md。
+R3 个人空间归档绕过已修（FrameProjectPolicy.checkArchived）、孤立镜头防
+500；审计见 BUSINESS_LOGIC_REVIEW.md。
+R4 数据库审查见 DATABASE_REVIEW.md；MySQL V12 未真实验证（给演练步骤）。
+验证：T01-T20 见 docs/muse111r/TEST_REPORT.md；浏览器 muse-111r/111/
+9b/9c/9d/9d2/9e1/9e2/10a/10b/studio9b 全过；build/unit 过；mvn 全量
+100 项 94 过 4 跳 1 失败 1 错误（已知基线）。交付 R1-R4 + FINAL 包同步
+Mac Code-Studio 待 Codex 检查，未发消息、未改正式库/视觉。
