@@ -293,8 +293,13 @@ function editProject() {
   name.value = current.value.name;
   parent.value = current.value.parent;
 }
-function removeProject() {
-  const target = current.value;
+function removeProjectById(id: string) {
+  const target = d.projects.find((p) => p.id === id);
+  if (!target || !editable(target)) return;
+  removeProject(target);
+}
+function removeProject(explicitTarget?: Project) {
+  const target = explicitTarget || current.value;
   if (
     !target ||
     !confirm("确定永久删除「" + target.name + "」及全部子项目、文档和镜头？")
@@ -905,10 +910,10 @@ function archive(id: string) {
             <span class="grow"/><select v-if="projects.length>1" aria-label="项目排序" v-model="folderOrder"><option>最近更新</option><option>名称</option></select>
           </div>
           <div v-if="!current || projects.length" class="folders">
+            <article v-for="p in projects" :key="p.id" style="display:flex;flex-direction:column;gap:6px">
             <button
-              v-for="p in projects"
-              :disabled="page === 4 && !editable(p)"
-              @click="page ? archive(p.id) : router.push('/project/' + p.id)"
+              style="flex:1"
+              @click="router.push('/project/' + p.id)"
             >
               <img :alt="p.name" v-if="thumb(p.id)" :src="src(thumb(p.id))" /><b
                 v-else
@@ -916,9 +921,14 @@ function archive(id: string) {
               /></b>
               <div>
                 {{ isStarred(p) ? "★ " : "" }}{{ p.name
-                }}<small>{{ page ? "点击恢复" : (activityByFolder.get(p.id)?.count || 0) + " 项 · " + ago(activityByFolder.get(p.id)?.time ?? p.time) + "更新" }}</small>
+                }}<small>{{ page ? "已归档 · 点击查看（只读）" : (activityByFolder.get(p.id)?.count || 0) + " 项 · " + ago(activityByFolder.get(p.id)?.time ?? p.time) + "更新" }}</small>
               </div></button
             >
+            <div v-if="page === 4 && editable(p)" class="row">
+              <button @click="archive(p.id)">恢复项目</button>
+              <button @click="removeProjectById(p.id)">删除项目</button>
+            </div>
+            </article>
             <button
               v-if="!page && !current && manager && !d.projects.length"
               class="addFolder"
@@ -1100,7 +1110,7 @@ function archive(id: string) {
           <button
             v-if="modal === '编辑项目' && current && editable(current)"
             type="button"
-            @click="removeProject"
+            @click="removeProject()"
           >
             删除项目
           </button>

@@ -70,3 +70,10 @@ for (const path of readdirSync("frontend/tests").filter(f=>/^(muse-.*|studio9b)\
     assert.match(source,/assert\.ok\(url === "http:\/\/127\.0\.0\.1:5270"/,path);
 }
 console.log("browser target checks PASS");
+
+// Archived projects must stay viewable (read-only); restore/delete are explicit actions.
+const appVue = read("frontend/src/App.vue");
+assert.ok(appVue.includes("已归档 · 点击查看（只读）"));
+assert.ok(appVue.includes("removeProjectById(p.id)"));
+assert.ok(!appVue.includes('@click="page ? archive(p.id)'));
+console.log("archived project checks PASS");

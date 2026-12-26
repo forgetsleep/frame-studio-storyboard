@@ -142,6 +142,18 @@ class TeamPermissions9ETest {
       data = state(team);
       ((ObjectNode) data.at("/docs/1")).put("name", "子文档归档后改名");
       putState(team, data, 403);
+      // 已归档项目可整项删除：编辑无管理权限拒绝，负责人可删项目及全部文档
+      data = state(team);
+      data.putArray("projects");
+      data.putArray("docs");
+      putState(team, data, 403);
+      as("julian");
+      data = state(team);
+      data.putArray("projects");
+      data.putArray("docs");
+      putState(team, data, 200);
+      assertTrue(state(team).path("projects").isEmpty());
+      assertTrue(state(team).path("docs").isEmpty());
     }
   }
 
