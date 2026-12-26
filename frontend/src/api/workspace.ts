@@ -13,6 +13,9 @@ type State = Pick<Studio, "projects" | "docs"> & {
   revision: number;
   preferences: Partial<Omit<Studio, "projects" | "docs">>;
 };
+type WorkspaceWrite = Omit<State, "projects"> & {
+  projects: Array<Omit<State["projects"][number], "favorite"> & { favorite?: never }>;
+};
 let state: State;
 export const status = ref("");
 export const pending = ref(false);
@@ -164,7 +167,7 @@ async function save(data: Studio) {
         ...d, comments: [], shots: d.shots.map((s) => ({ ...s, comments: [] })),
       })),
       preferences: snapshot.preferences,
-    });
+    } satisfies WorkspaceWrite);
     if (sentEpoch !== epoch || sentAccount !== actorId() || sentSpace !== spaceId())
       return; // 账号/空间已切换：旧响应不得回退新上下文状态
     retryAttempt = 0;

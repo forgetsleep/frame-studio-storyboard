@@ -1,3 +1,5 @@
+> 历史记录。任务路径和执行顺序对应原交付版本（Git 208a74a）。
+
 # 发布检查清单（10.0）
 - [ ] Codex 合并 MUSE-10-A-RETURN.zip，再合并 MUSE-10-B-RETURN.zip（B 基于 A 交付状态）
 - [ ] Mac 隔离复跑 muse-10a、muse-10b、studio9b（Chrome）、9B–9E 回归

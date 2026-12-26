@@ -1,16 +1,12 @@
-# 4A / 4B 架构
+# 架构核查入口
 
-Vue Router 在会话恢复和个人空间加载完成后才挂载工作区。Pinia 沿用第三阶段的项目与文档对象。api/client.ts 通过 Vite 同源代理传递 Session Cookie，写请求先获取 CSRF 令牌。认证仍由 Spring Security、BCrypt 和服务器会话处理。第一次注册使用原有数据库锁串行决定管理员身份，同时建立个人工作空间。
+| 边界 | 实现 | 可执行证据 |
+|---|---|---|
+| 会话、请求 | frontend/src/api/client.ts | frontend/tests/contracts.mjs |
+| 空间写入 | frontend/src/api/workspace.ts、FrameState、FrameService | ArchitectureTest、FrameIntegrationTest |
+| 断网与冲突 | frontend/src/api/drafts.ts、workspace.ts | contracts.mjs、muse-111r-abort.mjs、muse-111r.mjs |
+| 项目权限 | FrameProjectPolicy、SpaceAccess | TeamPermissions9ETest、DataSafety111RTest |
+| 审阅与快照 | DiscussionService、FrameVersionService | ReviewVersion9ETest、DataSafety10ATest |
+| 素材隔离 | AssetStorage | FrameMediaTest |
 
-FrameController 接收 FrameState，FrameService 根据当前用户查找空间并在同一事务内检查版本、父子关系和镜头标识。FrameWorkspaceRepository 锁定空间行，FrameItemRepository 读取与写入各层实体。服务器对其他账号的空间 ID 返回 403。管理员也不能通过新接口读取他人的个人空间。
-
-前端在编辑暂停 450 毫秒后按空间整体提交，多个请求串行。数据库按行更新。项目树特别大时传输和比对成本会增加。多个标签页即使改动不同文档也可能得到 409。当前面向单用户个人空间，未启用协同合并。
-
-## 4C 的写入顺序
-
-1. 原件通过独立上传请求写入 AssetStorage。LocalAssetStorage 只接收服务端 UUID，原文件名仅作展示与下载。事务回滚时清理已写入的原件和缩略图。上传不改空间 revision，未关联素材在下一次加载时仍可见。
-2. 当前稿统一走 FrameService。空间行锁、所属账号与 revision 校验覆盖项目、文件夹、素材属性、镜头、画布引用、音轨及评论。没有第二份可被自动保存覆盖的独立评论或轨道数据。请求不含文件本体。4B 本机引用仅沿用旧读取方式。
-3. 历史命令先等待自动保存完成，服务端在同一事务读取当前稿、追加不可变快照并更新工作稿与空间 revision。恢复 v1 时，若正在编辑 v2，则先存 v2，再写恢复快照 v3，继续编辑 v4。历史中的图层、原件和预览只引用稳定文件。恢复前检查关联文件和大小，失败整笔回滚。
-4. 图片修订 R1 对应 images[0]。画布撤销栈留在编辑器内，保存时持久化可编辑对象。空间 revision 只用于并发校验。前端仅在明确启用 demo 时写浏览器素材库和历史。
-
-个人空间内的成员只有本人，所有镜头、评论和文件按空间隔离。未接入片场项目权限或新 AI 服务。代价是同一账号的多个标签页编辑不同文档也可能冲突，历史列表和引用查询需要读取完整快照。
+[尚未实施的细粒度合并方案](muse111r/CONFLICT_STRATEGY.md)

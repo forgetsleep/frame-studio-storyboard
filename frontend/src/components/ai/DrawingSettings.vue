@@ -6,7 +6,7 @@ const status = ref<Status>(),
   key = ref(""),
   busy = ref(false),
   message = ref("");
-async function update(method: string) {
+async function update(method: "GET" | "PUT" | "DELETE") {
   if (busy.value) return;
   busy.value = true;
   message.value = "";

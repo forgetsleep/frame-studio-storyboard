@@ -4,8 +4,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "dev": "vite",
-    "test": "node tests/unit.mjs && VITE_DATA_MODE=demo vite build --outDir dist-demo && node test.mjs",
-    "test:unit": "node tests/unit.mjs"
+    "test": "npm run test:unit && VITE_DATA_MODE=demo vite build --outDir dist-demo && node test.mjs",
+    "test:unit": "node tests/unit.mjs && node ../scripts/contracts.mjs"
   },
   "dependencies": {
     "fflate": "file:fflate.tgz",
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
+    "esbuild": "0.27.3",
     "playwright": "1.58.2",
     "prettier": "file:prettier.tgz",
     "typescript": "6.0.3",

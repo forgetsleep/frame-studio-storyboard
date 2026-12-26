@@ -62,7 +62,7 @@ const rows = computed(() =>
         .includes(query.value.toLowerCase()),
     ),
 );
-async function perform(path = "", method = "GET") {
+async function perform(path = "", method: "GET" | "POST" | "DELETE" = "GET") {
   if (busy.value) return;
   if (
     path.endsWith("/renew") &&

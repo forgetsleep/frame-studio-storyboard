@@ -17,7 +17,7 @@ export const actorId = () => actor;
 export const spaceId = () => space;
 export async function api<T>(
   path: string,
-  method = "GET",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
   body?: unknown,
 ): Promise<T> {
   const headers: Record<string, string> = {};
