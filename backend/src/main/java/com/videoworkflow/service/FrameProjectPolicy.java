@@ -161,6 +161,23 @@ public class FrameProjectPolicy {
           permit(body(before).equals(body(data)), "已完成文档为只读，请先转回制作中再编辑");
       }
     }
+    for (var data : input.docs()) {
+      var before = originals.get(data.path("id").asText());
+      Map<String,String> oldStates = new HashMap<>();
+      if (before != null) before.path("shots").forEach(shot ->
+          oldStates.put(shot.path("id").asText(), shot.path("status").asText("")));
+      for (var shot : data.path("shots")) {
+        String state = shot.path("status").asText("");
+        String old = oldStates.getOrDefault(shot.path("id").asText(), "");
+        if (state.equals(old)) continue;
+        if (!Set.of("","草稿","制作中","审阅中","已完成").contains(state))
+          throw new ResponseStatusException(BAD_REQUEST,"镜头状态无效");
+        String parent = data.path("parent").asText();
+        boolean approvalChange = "已完成".equals(state) || "已完成".equals(old);
+        permit(approvalChange ? approval.contains(parent) : editable.contains(parent),
+            "请由有权限的编辑或审批人设置镜头状态");
+      }
+    }
     if (admin) return;
     for (var data : input.docs()) {
       String id = data.path("id").asText(), target = data.path("parent").asText();
@@ -251,7 +268,7 @@ public class FrameProjectPolicy {
   private ObjectNode body(ObjectNode doc) {
     var value = doc.deepCopy();
     value.remove(List.of("time","comments","status","selected"));
-    value.path("shots").forEach(s -> { if (s instanceof ObjectNode row) row.remove("comments"); });
+    value.path("shots").forEach(s -> { if (s instanceof ObjectNode row) row.remove(List.of("comments","status")); });
     return value;
   }
 

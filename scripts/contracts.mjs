@@ -77,3 +77,24 @@ assert.ok(appVue.includes("已归档 · 点击查看（只读）"));
 assert.ok(appVue.includes("removeProjectById(p.id)"));
 assert.ok(!appVue.includes('@click="page ? archive(p.id)'));
 console.log("archived project checks PASS");
+
+// Picture panel: removed controls stay removed; bottom AI chat stays.
+const generateVue = read("frontend/src/components/editor/Generate.vue");
+const boardVue = read("frontend/src/Board.vue");
+for (const gone of ["构图预设与调整要求","保留原图构图","更多设置","重绘整张","'画面', '机位', '风格'","CameraOrbit","preserveLayout = ref"])
+  assert.ok(!generateVue.includes(gone), "Generate.vue still contains: "+gone);
+assert.ok(!boardVue.includes("切换镜头缩略图"), "Board.vue still contains film toggle");
+assert.ok(!boardVue.includes("showRail"), "Board.vue still contains showRail");
+assert.ok(generateVue.includes('aria-label="告诉 AI 想怎么改"'), "chat input missing");
+assert.ok(generateVue.includes("chatDock"), "chat dock missing");
+console.log("picture chat checks PASS");
+
+// Editor exposes no layers/assets management; scene.layers data stays compatible.
+const canvasVue = read("frontend/src/components/editor/CanvasEditor.vue");
+const gridVue = read("frontend/src/components/storyboard/Grid.vue");
+for (const gone of ["图层与素材","素材与图层","elementShelf","attachAsset","关联素材","从素材库替换"])
+  assert.ok(!boardVue.includes(gone), "Board.vue still contains: "+gone);
+assert.ok(!canvasVue.includes("添加为新图层"), "CanvasEditor.vue still contains overlay apply");
+assert.ok(!gridVue.includes("panel = 3"), "Grid.vue still opens removed panel");
+assert.ok(boardVue.includes("生成画面") && boardVue.includes("脚本与运镜"), "editor tabs missing");
+console.log("no layers/assets panel checks PASS");

@@ -111,7 +111,7 @@ export async function enterSpace() {
 export const roleLabel = {
   OWNER: "所有者",
   ADMIN: "管理员",
-  MEMBER: "普通成员",
+  MEMBER: "全权限成员",
 };
 export const selected = ref<Person>();
 export const outstanding = ref<Ticket[]>([]);

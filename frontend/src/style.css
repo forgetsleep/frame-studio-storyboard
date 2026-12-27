@@ -1456,18 +1456,6 @@ header .title {
     width: clamp(340px, 33%, 510px);
   }
 }
-.layer {
-  justify-content: flex-start;
-  border: 1px solid var(--line);
-  padding: 9px 12px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-.layer.active {
-  background: #e7edfc;
-  color: #364f87;
-}
 .panel .filters {
   margin-bottom: 16px;
 }
@@ -1548,9 +1536,6 @@ header .title {
 .shotContextBar>span{white-space:nowrap}
 .shotContextBar button{flex:none;background:#fff;border:1px solid var(--line)}
 .shotContextBar button:hover{background:#f1f1ed}
-.imagePanelIntro,.imageSource{display:flex;flex-direction:column;gap:8px}
-.imagePanelIntro p,.imageSource small{margin:0;color:#62655f;line-height:1.65}
-.imagePanelIntro .black{width:100%}
 .focusContext{display:block;margin-top:6px;color:#62655f}
 @media(max-width:760px){
   .boardContext{order:3;max-width:100%}

@@ -268,6 +268,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             >
               <img v-if="picture(s)" :src="picture(s)" alt="" /><Image v-else />
             </button>
+            <button v-if="!shareOnly && !lockedDiscussion" class="quickComment" :aria-label="'评论镜头 '+(i+1)" @click.stop="pick(s.id);tab='评论'"><MessageCircle/>评论</button>
             <CommentBadge v-if="!shareOnly" :id="s.id" @click.stop="pick(s.id)" />
           </div>
           <button class="card-title" @click="pick(s.id)">
@@ -697,4 +698,10 @@ onUnmounted(() => window.removeEventListener("keydown", key));
     height: 42px;
   }
 }
+</style>
+
+<style scoped>
+.review-picture{position:relative}.quickComment{position:absolute;bottom:10px;right:10px;opacity:0;background:#fff;color:#2647a2;padding:6px 10px;border-radius:8px}
+.review-picture:hover .quickComment,.quickComment:focus-visible{opacity:1}
+@media(hover:none){.quickComment{opacity:1}}
 </style>

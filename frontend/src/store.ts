@@ -106,8 +106,8 @@ export const useStudio = defineStore("studio", () => {
       throw e;
     }
   }
-  function log(t: string) {
-    d.logs.unshift(t + " · " + new Date().toLocaleString());
+  function log(title: string, path?: string) {
+    d.logs.unshift(JSON.stringify({title, path, sent:Date.now()}));
   }
   function touch(doc: Doc, event = "") {
     doc.time = Date.now();
@@ -115,7 +115,7 @@ export const useStudio = defineStore("studio", () => {
     if (p) p.time = doc.time;
     // 同步标记未保存：深监听是异步的，编辑后同 tick 关页也应有离开警告。
     if (!demo) pending.value = true;
-    if (event) log(event + " · " + doc.name);
+    if (event) log(event + " · " + doc.name, (doc.type==="脚本"?"/script/":"/board/")+doc.id);
   }
   function register(key: string, name: string, blob?: Blob) {
     d.catalog[key] ??= metadata(name, blob?.type, blob?.size);

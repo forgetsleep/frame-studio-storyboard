@@ -240,3 +240,5 @@ assert.deepEqual(pace.alignVoice([lines[2], lines[2]], recording), {
 });
 assert.equal(pace.alignVoice(lines, { ...recording, peaks: [] }).hits, 0);
 console.log("PASS voice pauses, trim, subtitle splits, SRT");
+
+await import("./narration-unit.mjs");

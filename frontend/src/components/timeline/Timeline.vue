@@ -18,7 +18,9 @@ import {
   Captions,
 } from "lucide-vue-next";
 import type { usePlayback } from "../../composables/usePlayback";
+import { team } from "../../api/spaces";
 import Voice from "./Voice.vue";
+import LegacyVoice from "./LegacyVoice.vue";
 import Pace from "./Pace.vue";
 import AudioMixer from "./AudioMixer.vue";
 import { src } from "../../storage/media";
@@ -210,25 +212,18 @@ function precise(e: Event) {
       <span class="saveState" role="status" :class="{ failed }">{{ saveLabel }}</span>
       <button v-if="failed" class="saveRetry" title="重新保存" @click="void store.saveNow().catch(() => {})">重试</button>
       <button class="moreTime" :aria-expanded="detailed" @click="detailed=!detailed">
-        <Clock3/>{{detailed ? '收起' : '配音与时长'}}
+        <Clock3/>{{detailed ? '收起' : team ? '配音与时长' : '旁白与时长'}}
       </button>
     </div>
     <div v-show="detailed" class="row timeTools">
-      <Voice
-        :upload="async (event) => mixer?.add(event, '配音')"
+      <LegacyVoice v-if="team" :upload="async (event) => mixer?.add(event, '配音')" :doc="a" :locked="locked" :index="index" :playing="playing" :current="current" @pause="pause" @jump="jump" @apply="playback.applyPace" @start="pause();seek(0);play()" />
+      <Voice v-else
         :doc="a"
         :locked="locked"
         :index="index"
         :playing="playing"
         :current="current"
         @pause="pause"
-        @jump="jump"
-        @apply="playback.applyPace"
-        @start="
-          pause();
-          seek(0);
-          play();
-        "
       />
       <Pace
         v-if="!locked"

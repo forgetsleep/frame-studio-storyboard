@@ -519,3 +519,17 @@
 .homeLayout .backProjects9 {color:#747981;padding-left:0;margin-top:20px}
 .homeLayout .brief {padding:0 0 14px;color:#747981}
 .homeLayout .top:has(.projectHeading9) > .row:first-child {border-bottom:1px solid #e8e8e3}
+
+.shellLinks{display:grid;gap:4px;margin-top:18px}
+.shellLinks .navItem,.assistantEntry,.editorNavigation button{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border-radius:8px}
+.shellLinks .navItem.active{background:#edf1ff;color:#284cbd}
+.noticeBadge{margin-left:auto;border-radius:12px;background:#3457c9;color:white;padding:2px 7px;font-size:12px}
+.assistantEntry{color:#2947a3;background:#f0f3ff;margin:12px 0;font-weight:600}
+.editorNavigation{display:flex;align-items:flex-start;width:94px;background:white;border-right:1px solid #ddd}
+.editorNavigation button{flex-direction:column;gap:4px}
+.homeLayout .contents .compact article{display:flex;align-items:center;gap:14px;padding:8px;background:white}
+.homeLayout .compact .cover9{width:110px;flex:none;border-radius:6px}
+.homeLayout .compact .info{padding:3px 8px;flex:1}
+@media(max-width:700px){.editorNavigation{display:none}.homeLayout .nav.drawer{display:flex}}
+.brand9{display:flex;align-items:center}
+.homeLayout .contents>section>h1{font-size:26px;margin:0 0 20px}

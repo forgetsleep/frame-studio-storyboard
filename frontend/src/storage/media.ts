@@ -5,6 +5,8 @@ import { user } from "../api/auth";
 import { reactive, ref } from "vue";
 import { id } from "../service";
 export interface Asset {
+  origin?: { projectId:string; documentId:string; shotId:string; shotLabel:string };
+  groupOverride?: string;
   name: string;
   kind: string;
   type: string;

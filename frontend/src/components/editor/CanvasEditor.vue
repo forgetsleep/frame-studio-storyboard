@@ -43,7 +43,7 @@ function moveBar(e:PointerEvent){
  }
  grip.onlostpointercapture=()=>{grip.onpointermove=null}
 }
-const { shot } = defineProps<{ shot: Shot }>();
+const { shot, projectId, documentId } = defineProps<{ shot: Shot; projectId:string; documentId:string }>();
 const emit = defineEmits<{ save: [key: string] }>();
 const store = useStudio(),
   canvas = ref<HTMLCanvasElement>(),
@@ -145,6 +145,13 @@ const previewUrl = ref("");
 const ready = ref(false);
 const applying = ref(false);
 const baseIndex = computed(()=>scene.value.layers.findIndex(l=>l.kind==="图片"));
+function bindOrigin(key:string) {
+  store.d.catalog[key].origin = {projectId, documentId, shotId:shot.id, shotLabel:shot.title};
+}
+async function addGenerated(file:File) {
+  const key = await store.upload(file);
+  if(key){ bindOrigin(key); store.d.catalog[key].kind='AI生成素材'; add(key); }
+}
 function discard(){
   if (candidate.value instanceof File) URL.revokeObjectURL(previewUrl.value);
   candidate.value="";
@@ -159,7 +166,7 @@ function add(input:string | File){
   previewUrl.value=input instanceof File ? URL.createObjectURL(input) : "";
   previewDialog.value?.showModal();
 }
-async function applyPicture(overlay:boolean){
+async function applyPicture(){
   if(!ready.value || applying.value || shot.locked) return;
   applying.value=true;
   busy.value=true;
@@ -172,12 +179,12 @@ async function applyPicture(overlay:boolean){
     fit(item,img,scene.value);
     images.set(key,img);
     mark();
-    const idx=overlay ? scene.value.layers.length : Math.max(0,baseIndex.value);
-    scene.value.layers.splice(idx,!overlay && baseIndex.value>=0 ? 1 : 0,item);
+    const idx=Math.max(0,baseIndex.value);
+    scene.value.layers.splice(idx,baseIndex.value>=0 ? 1 : 0,item);
     selected.value=idx;
     tool.value="选择";
     previewDialog.value?.close();
-    notify(overlay ? "已添加新图层，可撤销" : "底图已更新，可撤销");
+    notify("底图已更新，可撤销");
   }catch{notify("图片无法读取，原画面已保留")}
   finally{applying.value=false;busy.value=false}
 }
@@ -341,6 +348,7 @@ async function save() {
     const sceneKey = await put(new Blob([data], { type: "application/json" }));
     if (shot.locked) throw Error("画面已锁定");
     store.register(key, "画布 " + new Date().toLocaleString(), preview);
+    bindOrigin(key);
     store.d.scenes[key] = sceneKey;
     store.d.sources[key] = scene.value.layers.map((l) => l.key).filter(Boolean);
     emit("save", key);
@@ -368,41 +376,14 @@ async function save() {
     busy.value = false;
   }
 }
-const layers = computed(() =>
-  scene.value.layers
-    .map((l, i) => ({
-      label: l.text || store.d.catalog[l.key]?.name || l.kind,
-      index: i, key:l.key, base:i===baseIndex.value,
-    }))
-    .reverse(),
-);
-function selectLayer(i: number) {
-  selected.value = i;
-  tool.value = "选择";
-  color.value = object.value.color;
-  line.value = object.value.line;
-}
-defineExpose({
-  busy,
-  canUndo: computed(()=>past.value.length>0),
-  add,
-  check,
-  save,
-  undo,
-  remove,
-  ratio,
-  layers,
-  selected,
-  selectLayer,
-  dirty,
-});
+defineExpose({ addGenerated, busy, add, check, save, undo, remove, ratio, dirty });
 </script>
 <template>
   <dialog class="pictureChoice" ref="previewDialog" @keydown.stop @cancel="applying && $event.preventDefault()" @close="discard">
     <div class="row"><strong class="grow">画面预览</strong><button :disabled="applying" @click="previewDialog?.close()">取消</button></div>
     <img v-if="candidate" :src="typeof candidate==='string'? src(candidate):previewUrl" @load="ready=true" @error="ready=false;notify('图片不可用')" alt="待使用画面"/>
-    <p>{{baseIndex>=0 ? '替换最底层图片会保留文字、标注和其他图层。' : '设为底图会把图片放在已有元素下方。'}}</p>
-    <div class="row"><button class="soft" v-if="scene.layers.length" :disabled="!ready || applying" @click="applyPicture(true)">添加为新图层</button><button class="useBase" :disabled="!ready || applying" @click="applyPicture(false)">{{baseIndex>=0?'替换底图':'设为底图'}}</button></div>
+    <p>{{baseIndex>=0 ? '替换底图会保留画布上已有的文字与标注。' : '设为当前镜头的底图。'}}</p>
+    <div class="row"><button class="useBase" :disabled="!ready || applying" @click="applyPicture()">{{baseIndex>=0?'替换底图':'设为底图'}}</button></div>
   </dialog>
   <div
     ref="area"

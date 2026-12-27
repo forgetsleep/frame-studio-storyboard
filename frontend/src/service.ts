@@ -23,6 +23,8 @@ export type Feedback = {
   offset: number | null;
   /** 发表时的文档版本；缺失视为 v1（旧评论）。 */
   version?: number;
+  /** 解决时所在的文档版本；重新打开时清除。 */
+  resolvedInVersion?: number;
 };
 export function stamp(t: number) {
   const cs = Math.max(0, Math.round(t * 100));
@@ -62,6 +64,8 @@ export const blank = () => ({
   locked: false,
   prompt: "",
   mentions: {} as Record<string, string>,
+  narration: undefined as undefined | { key: string; duration: number; text: string; recordedAt: number },
+  status: "" as string,
   angle: "平视",
   negative: "",
   edit: "",
@@ -120,6 +124,9 @@ export const documentOf = (
   comments: [] as (string | Feedback)[],
   assignment: undefined as undefined | {owner:string; reviewer:string; due:string},
   version: 1,
+  // 个人版：当前稿的名字（新建时填的名字给新稿）；basedOn 为回退来源版本。
+  versionName: "",
+  basedOn: undefined as undefined | number,
   timeline: { loop: false, captions: true, magnify: 1 },
   tracks: [] as Track[],
   body: "",

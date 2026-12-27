@@ -255,54 +255,58 @@ function ask(question: string) {
 <template>
   <div class="dialogue">
     <div class="context">
-      <template v-if="script"
-        ><b>{{ doc.name }}</b
-        ><small>旁白 · {{ doc.body.split("\n").length }} 行</small></template
-      >
-      <template v-else-if="chosen.length"
-        ><b>已勾选 {{ chosen.length }} 个镜头</b
-        ><small>{{
-          targets.map((s) => label(doc.shots.indexOf(s))).join("、")
-        }}</small></template
-      >
+      <template v-if="script">
+        <div class="context-main">
+          <b>{{ doc.name }}</b>
+          <small>旁白 · {{ doc.body.split("\n").length }} 行</small>
+        </div>
+      </template>
+      <template v-else-if="chosen.length">
+        <div class="context-main">
+          <b>已勾选 {{ chosen.length }} 个镜头</b>
+          <small>{{ targets.map((s) => label(doc.shots.indexOf(s))).join("、") }}</small>
+        </div>
+      </template>
       <template v-else-if="current">
-        <select
-          aria-label="引用镜头"
-          :value="current.id"
-          @change="selectShot(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="(s, i) in doc.shots" :value="s.id">
-            镜头 {{ label(i) }}　{{ s.title }}
-          </option>
-        </select>
-        <small
-          >{{ current.size }}　·　{{ current.camera }}　·　{{
-            current.sec
-          }}
-          秒</small
-        >
+        <div class="context-main">
+          <select
+            aria-label="引用镜头"
+            :value="current.id"
+            @change="selectShot(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="(s, i) in doc.shots" :value="s.id">
+              镜头 {{ label(i) }}　{{ s.title }}
+            </option>
+          </select>
+          <small>{{ current.size }} · {{ current.camera }} · {{ current.sec }} 秒</small>
+        </div>
       </template>
     </div>
     <div class="thread" aria-live="polite">
-      <p>
-        <Sparkles :size="15" />
-        {{
-          script
-            ? "想改哪一行旁白？也可以先改写整篇，再逐行细调。"
-            : "输入修改要求，确认建议后再应用。"
-        }}
-      </p>
-      <template v-for="m in messages"
-        ><p class="question" v-if="m.question">{{ m.question }}</p>
-        <p>{{ m.reply }}</p></template
-      >
+      <div class="msg ai">
+        <span class="avatar" aria-hidden="true"><Sparkles :size="14" /></span>
+        <p>
+          {{
+            script
+              ? "想改哪一行旁白？也可以先改写整篇，再逐行细调。"
+              : "输入修改要求，确认建议后再应用。"
+          }}
+        </p>
+      </div>
+      <template v-for="m in messages">
+        <div class="msg user" v-if="m.question"><p>{{ m.question }}</p></div>
+        <div class="msg ai">
+          <span class="avatar" aria-hidden="true"><Sparkles :size="14" /></span>
+          <p>{{ m.reply }}</p>
+        </div>
+      </template>
       <div ref="end"></div>
     </div>
-    <div class="shortcuts6">
+    <div class="shortcuts6" aria-label="快捷指令">
       <button
         v-for="t in script
           ? ['改写成小红书旁白', '如何拆镜？']
-          : demo ? ['改成特写', '推荐运镜', '优化旁白'] : ['改成特写', '推荐运镜', '优化旁白']"
+          : ['改成特写', '推荐运镜', '优化旁白']"
         :disabled="busy"
         @click="ask(t)"
       >
@@ -311,10 +315,11 @@ function ask(question: string) {
     </div>
     <div class="entry6">
       <textarea
-        v-model="text" :disabled="writing"
+        v-model="text"
+        :disabled="writing"
         rows="2"
         :placeholder="
-          script ? '第 1 行：夏天从站台开始。' : '改为特写，或「改写旁白，更口语化」'
+          script ? '第 1 行：夏天从站台开始。' : '改这一镜，或「改写旁白，更口语化」'
         "
         @keydown.enter="
           (e) => {
@@ -326,9 +331,14 @@ function ask(question: string) {
         "
       />
       <div class="row sendRow">
-        <small class="grow" role="status">{{ writing ? '正在改写旁白…' : 'Enter 发送' }}</small>
-        <button class="black"
-          title="发送建议" aria-label="发送建议"
+        <small class="grow" role="status">
+          <span v-if="writing" class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
+          {{ writing ? "正在改写旁白…" : "Enter 发送 · Shift+Enter 换行" }}
+        </small>
+        <button
+          class="send"
+          title="发送建议"
+          aria-label="发送建议"
           :disabled="busy || writing || !text.trim()"
           @click="ask(text)"
         >
@@ -339,88 +349,215 @@ function ask(question: string) {
   </div>
 </template>
 <style scoped>
+/* 绘镜助手对话窗口：浅色玻璃，token 见同目录 DESIGN.md，沿用项目 --ds-* 变量。 */
 .dialogue {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
-.context,
-.entry6 {
-  border: 1px solid var(--line);
-  border-radius: 12px;
+.context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 10px 12px;
-  background: white;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 4px 16px rgba(24, 26, 40, 0.05);
+}
+.context-main {
+  min-width: 0;
+  flex: 1;
+}
+.context b {
+  display: block;
+  font-size: 15px;
+  line-height: 1.4;
 }
 .context select {
   width: 100%;
-  font-weight: 600;
-  padding: 3px 0;
+  min-width: 0;
+  padding: 2px 24px 2px 0;
   border: 0;
+  background-color: transparent;
+  font-size: 15px;
+  font-weight: 700;
 }
 .context small {
   display: block;
-  margin-top: 5px;
-  color: var(--gray);
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ds-muted, #5f625c);
+  font-variant-numeric: tabular-nums;
 }
 .thread {
-  max-height: 23vh;
+  max-height: 38vh;
   overflow: auto;
+  padding: 4px 2px;
+  scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(180deg, #000 96%, transparent);
+  mask-image: linear-gradient(180deg, #000 96%, transparent);
+}
+.msg {
+  margin: 0 0 16px;
+  font-size: 15px;
   line-height: 1.75;
+}
+.msg p {
+  margin: 0;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.thread p {
-  margin: 3px 0 10px;
-  color: #383934;
-  white-space: pre-line;
+.msg.user {
+  display: flex;
+  justify-content: flex-end;
 }
-.thread svg {
-  vertical-align: middle;
+.msg.user p {
+  max-width: 82%;
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--ds-accent-soft, #edf2ff);
+  color: var(--ds-ink, #242423);
 }
-.thread .question {
-  margin-left: auto;
-  max-width: 88%;
-  width: fit-content;
-  padding: 8px 12px;
-  background: #ecece6;
-  border-radius: 12px 12px 2px 12px;
+.msg.ai {
+  display: flex;
+  gap: 10px;
+}
+.msg.ai .avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ds-line, #e4e4df);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ds-accent, #315bdb);
+}
+.msg.ai p {
+  min-width: 0;
+  flex: 1;
+  color: var(--ds-ink-2, #3d3f3c);
 }
 .shortcuts6 {
   display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, #000 92%, transparent);
+}
+.shortcuts6::-webkit-scrollbar {
+  display: none;
 }
 .shortcuts6 button {
-  font-size: 12px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 5px 10px;
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--ds-line, #e4e4df);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--ds-ink-2, #3d3f3c);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.shortcuts6 button:hover:not(:disabled) {
+  background: var(--ds-accent-soft, #edf2ff);
+  border-color: rgba(49, 91, 219, 0.35);
+  color: var(--ds-accent, #315bdb);
+}
+.entry6 {
+  padding: 12px 12px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  box-shadow: 0 10px 28px rgba(24, 26, 40, 0.1);
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .entry6:focus-within {
-  border-color: #8e9185;
+  border-color: rgba(49, 91, 219, 0.45);
+  box-shadow: 0 10px 28px rgba(24, 26, 40, 0.1), 0 0 0 3px rgba(49, 91, 219, 0.14);
 }
 .entry6 textarea {
-  background: white;
-  resize: vertical;
   width: 100%;
+  min-height: 52px;
+  padding: 2px 4px;
   border: 0;
   outline: none;
-  padding: 2px;
+  resize: vertical;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1.6;
 }
-.entry6 button {
+.entry6 .sendRow {
+  gap: 8px;
+  align-items: center;
+}
+.sendRow small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ds-muted, #5f625c);
+  white-space: nowrap;
+}
+.typing {
+  display: inline-flex;
+  gap: 4px;
+}
+.typing i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #9a9d96;
+  animation: dlg-blink 1.1s infinite;
+}
+.typing i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.typing i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+@keyframes dlg-blink {
+  0%, 70%, 100% { opacity: 0.3; }
+  35% { opacity: 1; }
+}
+.entry6 .send {
   flex: none;
-  width: auto; white-space: nowrap;
-  padding: 7px;
-  border-radius: 9px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ds-accent, #315bdb);
+  color: #fff;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.dialogue {grid-template-columns:minmax(0,1fr)}
-.context {background:#f6f8fc;border-color:#e1e7f1}
-.context select {background:transparent;min-width:0}
-.thread p:first-child {font-size:13px;color:#626c7d}
-.entry6:focus-within {border-color:#839bd4;box-shadow:0 0 0 3px #526db410}
-.entry6 textarea {font-size:14px;line-height:1.65;min-height:62px}
-.entry6 .sendRow {gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.sendRow small {font-size:11px;white-space:nowrap;color:#737c8b}
-.entry6 .soft {padding:8px 12px;background:#edf2ff;color:#344f91}
-.entry6 .black {width:34px;height:34px;justify-content:center}
-.shortcuts6 button:hover {background:#eff3ff;border-color:#b2c4ef}
+.entry6 .send:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.entry6 .send:disabled {
+  background: #e3e3dc;
+  color: #8f9189;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialogue * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
 </style>

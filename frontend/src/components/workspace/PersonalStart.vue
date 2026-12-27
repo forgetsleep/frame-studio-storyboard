@@ -236,12 +236,13 @@ async function create(board: boolean) {
         );
         if (!asset) throw Error("构图示意保存失败");
         s.images = [asset];
+        store.d.catalog[asset].origin={projectId:p.id,documentId:result.id,shotId:s.id,shotLabel:s.title};
       }
     }
     if(existing && rights(existing).manage) Object.assign(existing,{platform:d.platform,seconds:d.seconds})
     if (!existing) store.d.projects.unshift(p);
     store.d.docs.unshift(...(board ? [result, script] : [script]));
-    store.log("从创意对话创建 · " + p.name);
+    store.log("从创意对话创建 · " + p.name,"/project/"+p.id);
     await nextTick();
     if (!demo) await flush(store.d);
     if (store.error) throw Error(store.error);

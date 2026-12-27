@@ -19,6 +19,8 @@ import {
 } from "lucide-vue-next";
 import { useDiscussion } from "../../review/useDiscussion";
 const { counts } = useDiscussion();
+import { team } from "../../api/spaces";
+import ShotNarration from "../timeline/ShotNarration.vue";
 import CommentBadge from "../../review/CommentBadge.vue";
 const emit = defineEmits<{ review: [id: string] }>();
 import { fields, type Shot, type Doc } from "../../service";
@@ -111,10 +113,7 @@ const img = (s: Shot) => s.images[s.rev];
           </button>
           <img v-if="img(s)" :src="src(img(s))" draggable="false" loading="lazy" /><button
             v-else
-            @click="
-              a.selected = s.id;
-              panel = 3;
-            "
+            @click="focus(s)"
           >
             <ImagePlus />添加画面
           </button>
@@ -126,6 +125,7 @@ const img = (s: Shot) => s.images[s.rev];
           >
             <Maximize />画面设计
           </button>
+          <span class="shotStatus" :class="{done:s.status==='已完成',review:s.status==='审阅中',working:s.status==='制作中'}">{{s.status || "草稿"}}</span>
           <span class="shotNumber" aria-hidden="true">{{ i + 1 }}</span>
           <CommentBadge v-if="collaborative" :id="s.id" @click.stop="emit('review', s.id)" />
           <div :class="['hover', { show: selection || more === s.id }]">
@@ -194,14 +194,9 @@ const img = (s: Shot) => s.images[s.rev];
             >
           </div>
         </div>
+        <ShotNarration v-if="!team" :doc="a" :shot="s" :locked="locked"/>
         <div v-if="!table" class="row revision">
-          <button
-            title="从素材库选择画面"
-            :disabled="locked || s.locked"
-            @click="a.selected = s.id; panel = 3"
-          >
-            <ImagePlus />选素材</button
-          ><template v-if="revisions || s.images.length>1"><button
+<template v-if="revisions || s.images.length>1"><button
             title="上一图片修订"
             :disabled="locked || s.locked || !s.rev"
             @click="
@@ -234,7 +229,15 @@ const img = (s: Shot) => s.images[s.rev];
             <Lock v-if="s.locked" /><Unlock v-else />
           </button>
         </div>
-        <button class="betweenShots" v-if="!table && !locked && !selection" :aria-label="'在镜头 '+(i+1)+' 后插入空镜头'" title="在后面插入镜头" @click.stop="add(i+1)">+</button>
+        <div class="insertGap" v-if="!table && !locked && !selection">
+          <button
+            class="gapTarget"
+            :aria-label="'在镜头 ' + (i + 1) + ' 后插入新镜头'"
+            @click.stop="add(i + 1)"
+          >
+            <Plus :size="18" />
+          </button>
+        </div>
         <div v-if="!table && !notes" class="captionRow">
           <b>{{ i + 1 }}</b
           ><span>{{ s.title || "未命名镜头" }}</span
@@ -300,9 +303,22 @@ const img = (s: Shot) => s.images[s.rev];
 
 <style scoped>
 .frame{position:relative}
-.frame .betweenShots{position:absolute;right:-11px;top:12%;z-index:3;opacity:0;pointer-events:none;border:1px solid #ddd;background:white;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;padding:0;box-shadow:0 2px 7px #0002}
-.frame:hover .betweenShots,.frame .betweenShots:focus-visible{opacity:1;pointer-events:auto}
-.frame .betweenShots:hover{background:#242424;color:white}
+.shotStatus{position:absolute;top:10px;left:44px;border-radius:12px;padding:3px 9px;font-size:12px;background:#e7e8eb;color:#46505e;pointer-events:none}
+.shotStatus.done{background:#daf1df;color:#236e39}.shotStatus.review{background:#fff0c8;color:#865500}.shotStatus.working{background:#dcecff;color:#22568e}
+/* 镜头间插入：hover 间隙撑开成圆角柱子（参考 Boords，Julian 2026-12-27 验收）。 */
+.frame{transition:margin-right 320ms cubic-bezier(0.22,1,0.36,1)}
+.frame:has(.insertGap:hover),.frame:has(.insertGap:focus-within){margin-right:28px}
+.insertGap{position:absolute;right:-16px;top:0;bottom:0;width:32px;z-index:4;transition:right 320ms cubic-bezier(0.22,1,0.36,1),width 320ms cubic-bezier(0.22,1,0.36,1)}
+.frame:has(.insertGap:hover) .insertGap,.frame:has(.insertGap:focus-within) .insertGap{right:-44px;width:44px}
+.gapTarget{position:relative;width:100%;height:100%;padding:0;border:0;background:transparent!important;display:grid;place-items:center;color:var(--ds-ink,#242423);cursor:pointer}
+.gapTarget::before{content:"";position:absolute;inset:0 0;border:1px solid rgba(36,36,35,.14);border-radius:999px;background:#f3f0e6;box-shadow:inset 0 1px 0 rgba(255,255,255,.7);opacity:0;transform:scaleX(.35);transition:opacity 220ms cubic-bezier(0.22,1,0.36,1),transform 320ms cubic-bezier(0.22,1,0.36,1)}
+.gapTarget svg{position:relative;z-index:1;opacity:0;transform:scale(.6);transition:opacity 200ms cubic-bezier(0.22,1,0.36,1) 40ms,transform 300ms cubic-bezier(0.22,1.35,0.36,1) 40ms}
+.insertGap:hover .gapTarget::before,.insertGap:focus-within .gapTarget::before{opacity:1;transform:scaleX(1)}
+.insertGap:hover .gapTarget svg,.insertGap:focus-within .gapTarget svg{opacity:1;transform:scale(1)}
+.gapTarget:hover svg{transform:scale(1.15)}
+.gapTarget:active svg{transform:scale(.94)}
+@media (prefers-reduced-motion:reduce){.frame,.insertGap,.gapTarget::before,.gapTarget svg{transition:none!important}}
+
 .frame .revision{flex-wrap:wrap;height:auto;min-height:26px}
 .pic .openFrame {
   position: absolute;

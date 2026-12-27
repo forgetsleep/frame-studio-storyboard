@@ -288,19 +288,88 @@ async function apply() {
   </section>
 </template>
 <style scoped>
-.advanced {font-size:12px;color:#66738b;align-self:flex-start;padding:6px 0}
+/* 建议卡样式：与 Dialogue.redesign.vue 同一套 token，见同目录 DESIGN.md。 */
+.advanced {
+  font-size: 13px;
+  color: var(--ds-muted, #5f625c);
+  align-self: flex-start;
+  padding: 6px 0;
+}
 .assistant input:not([type="checkbox"]) {
   width: 100%;
   border: 1px solid var(--line);
   padding: 6px;
-}
-.assistant .field {
-  margin: 0;
 }
 .assistant small {
   white-space: pre-wrap;
 }
 .assistant select {
   flex: 1;
+}
+.assistant .field {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--ds-line, #e4e4df);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+.assistant .field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-ink-2, #3d3f3c);
+  cursor: pointer;
+}
+.assistant .field input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--ds-accent, #315bdb);
+}
+.assistant .field small {
+  display: block;
+  margin: 6px 0 8px 25px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ds-muted, #5f625c);
+  text-decoration: line-through;
+  text-decoration-color: rgba(146, 87, 21, 0.55);
+}
+.assistant .field textarea {
+  width: calc(100% - 25px);
+  margin-left: 25px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-line, #e4e4df);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.assistant .save {
+  position: sticky;
+  bottom: 0;
+  gap: 8px;
+  padding: 12px 0 4px;
+  background: linear-gradient(180deg, transparent, var(--ds-bg, #f6f6f1) 32%);
+}
+.assistant .save button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.assistant .save .black {
+  flex: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant * {
+    transition: none !important;
+  }
 }
 </style>

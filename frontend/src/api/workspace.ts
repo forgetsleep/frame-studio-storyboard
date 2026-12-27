@@ -244,7 +244,15 @@ function serialize<T>(run: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export function versionCommand(id: string, note: string, restore?: number, name?: string) {
+/** 团队版本接口（里程碑/恢复/复制）已落库后同步本地 revision 与确认基线，
+ * 避免下一次整空间 PUT 用旧 revision 触发 409。 */
+export function applyVersionResult(revision: number, data: Doc) {
+  if (state && typeof revision === "number" && revision > state.revision)
+    state.revision = revision;
+  confirmed.set(data.id, payloadJson(data));
+}
+
+export function versionCommand(id: string, note: string, restore?: number, name?: string, personal = false) {
   return serialize(async () => {
     const data = workspaceData;
     if (!data) throw Error("工作空间尚未加载");
@@ -254,7 +262,7 @@ export function versionCommand(id: string, note: string, restore?: number, name?
     try {
       const result = await api<{ revision: number; data: Studio["docs"][number] }>(
         "/frame/documents/" + id + "/versions", "POST",
-        { workspaceId: state.workspaceId, revision: state.revision, note, restore, name });
+        { workspaceId: state.workspaceId, revision: state.revision, note, restore, name, personal });
       state.revision = result.revision;
       confirmed.set(id, payloadJson(result.data as Doc));
       confirmedGeneration = Math.max(confirmedGeneration, sent);

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { watch, ref, onUnmounted } from "vue";
+import { watch, ref, onUnmounted, computed } from "vue";
 import { Music, Mic, Trash2 } from "lucide-vue-next";
 import { useStudio } from "../../store";
 import { type Doc, type Track, id } from "../../service";
+import { team } from "../../api/spaces";
+import { playbackTracks } from "../../services/narration";
 import { content } from "../../api/assets";
 import { read, notify } from "../../storage/media";
 const { doc, current, playing, total, locked } = defineProps<{
@@ -17,11 +19,12 @@ const store = useStudio(),
   busy = ref(false),
   open = ref("");
 const players = new Map<string, HTMLAudioElement>();
+const tracks = computed(()=>playbackTracks(doc));
 let disposed = false;
 async function attach(t: Track) {
   try {
     const blob = t.key.startsWith("asset:") ? null : await read(t.key);
-    if (disposed || !doc.tracks.some((a) => a.id === t.id)) return;
+    if (disposed || !tracks.value.some((a) => a.id === t.id)) return;
     const audio = new Audio();
     audio.preload = "metadata";
     audio.onerror = () => notify("音频读取失败，请检查登录或素材文件");
@@ -83,7 +86,7 @@ async function add(e: Event, kind: string) {
 }
 // 播放头是唯一时钟。跳转、循环和恢复播放时对齐媒体时间。
 function sync() {
-  for (const t of doc.tracks || []) {
+  for (const t of tracks.value) {
     const audio = players.get(t.id);
     if (!audio) continue;
     const offset = current - t.start,
@@ -116,16 +119,16 @@ function sync() {
 }
 watch(() => [current, playing], sync);
 watch(
-  () => doc.tracks,
+  () => tracks.value,
   () => {
     for (const id of players.keys())
-      if (!doc.tracks.some((t) => t.id === id)) release(id);
-    for (const t of doc.tracks) if (!players.has(t.id)) void attach(t);
+      if (!tracks.value.some((t) => t.id === id)) release(id);
+    for (const t of tracks.value) if (!players.has(t.id)) void attach(t);
     sync();
   },
   { deep: true },
 );
-for (const track of doc.tracks || []) attach(track);
+for (const track of tracks.value) attach(track);
 function release(id: string) {
   const a = players.get(id);
   if (a) {
@@ -241,8 +244,8 @@ defineExpose({ add });
 <template>
   <section class="mixer">
     <div class="row" v-if="!locked">
-      <label v-for="(kind, i) in ['背景音乐', '配音']" class="upload row soft"
-        ><Mic v-if="i" /><Music v-else />{{ kind
+      <label v-for="kind in (team ? ['背景音乐','配音'] : ['背景音乐'])" class="upload row soft"
+        ><Mic v-if="kind === '配音'" /><Music v-else />{{ kind
         }}<input
           type="file"
           :disabled="busy"
@@ -287,7 +290,7 @@ defineExpose({ add });
               :d="'M' + i + ' ' + (50 - v / 2) + 'v' + Math.max(v, 1)"
               stroke="currentColor"
             /></svg
-          ><span>{{ t.kind }} · {{ t.name }}</span>
+          ><span>{{ t.kind === "配音" ? "旁白" : t.kind }} · {{ t.name }}</span>
           <b v-if="!locked" data-edge="trim" title="裁剪开头" />
           <b v-if="!locked" data-edge="end" title="裁剪结尾" /></button
         ><i :style="{ left: (current / total) * 100 + '%' }" />

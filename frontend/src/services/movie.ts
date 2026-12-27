@@ -9,6 +9,7 @@ import {
   canEncodeAudio,
 } from "mediabunny";
 import { read } from "../storage/media";
+import { playbackTracks } from "./narration";
 import { cues } from "../composables/timing";
 import type { Doc, Track } from "../service";
 
@@ -128,13 +129,17 @@ export async function renderMovie(
   signal: AbortSignal,
   progress: (value: number, status: string) => void,
 ) {
+  if (settings.audio) {
+    const short = doc.shots.findIndex(s => s.narration && s.sec + 0.001 < s.narration.duration + 0.1);
+    if (short >= 0) throw Error("第 " + (short + 1) + " 镜的旁白长于画面，请打开本镜旁白延长画面后再导出。");
+  }
   const height = settings.height,
     width = (height * 16) / 9;
   const total =
     doc.shots.reduce((sum, s) => sum + Math.round(s.sec * 100), 0) / 100;
   if (!total || !Number.isFinite(total)) throw Error("请先设置镜头时长。");
   const tracks = settings.audio
-    ? (doc.tracks || []).filter(
+    ? playbackTracks(doc).filter(
         (t) => !t.mute && t.volume > 0 && t.start < total && t.end > t.trim,
       )
     : [];

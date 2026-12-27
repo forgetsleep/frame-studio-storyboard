@@ -100,6 +100,32 @@ class TeamPermissions9ETest {
   }
 
   @Test
+  void shotStatusesRespectApproval(@TempDir Path root) throws Exception {
+    try (var context = app.open(root)) {
+      setup();
+      as("liran");
+      var data = state(team);
+      ((ObjectNode)data.at("/docs/0/shots/0")).put("status","审阅中");
+      putState(team,data,200);
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0/shots/0")).put("status","已完成");
+      putState(team,data,403);
+      as("chen");
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0/shots/0")).put("status","已完成");
+      putState(team,data,200);
+      as("wang");
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0/shots/0")).put("status","草稿");
+      putState(team,data,403);
+      as("liran");
+      data = state(team);
+      ((ObjectNode)data.at("/docs/0/shots/0")).put("status","草稿");
+      putState(team,data,403);
+    }
+  }
+
+  @Test
   void archivedProjectIsReadOnly(@TempDir Path root) throws Exception {
     try (var context = app.open(root)) {
       var ids = setup();

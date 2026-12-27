@@ -317,6 +317,7 @@ async function save() {
       }
       const board = documentOf(title.value.trim(), project.id, "分镜", shots);
       board.hidden = ["dialogue"];
+        for(const shot of shots){const asset=shot.images[0]; if(asset && store.d.catalog[asset])store.d.catalog[asset].origin={projectId:project.id,documentId:board.id,shotId:shot.id,shotLabel:shot.title};}
       const scriptDoc = documentOf(board.name + " · 脚本", project.id, "脚本");
       scriptDoc.dual = true;
       scriptDoc.body = shots
@@ -327,7 +328,7 @@ async function save() {
         .join("\n");
       pendingId.value = board.id;
       store.d.docs.unshift(board, scriptDoc);
-      store.log("创建脚本与分镜 · " + board.name);
+      store.log("创建脚本与分镜 · " + board.name,"/board/"+board.id);
       await nextTick();
     }
     if (!demo) await flush(store.d);
