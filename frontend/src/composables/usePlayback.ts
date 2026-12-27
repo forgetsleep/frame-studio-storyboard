@@ -17,7 +17,7 @@ export function usePlayback(
   const roll = ref(false);
   const preview = ref("");
   function boundary(e: PointerEvent, i: number) {
-    if (locked.value || e.button !== 0 || (roll.value && !shots.value[i + 1]))
+    if (locked.value || e.button !== 0 || !shots.value[i] || (roll.value && !shots.value[i + 1]))
       return;
     pause();
     jump(i);
@@ -79,6 +79,7 @@ export function usePlayback(
   let pendingOffset: number | null = null;
   function locate(seconds: number) {
     pause();
+    if (!shot.value) return;
     pendingOffset = Math.max(0, Math.min(seconds, shot.value.sec - 0.01));
     if (mode.value !== "动态分镜") mode.value = "动态分镜";
     else jumpToNote();
@@ -88,6 +89,10 @@ export function usePlayback(
     pendingOffset = null;
   }
   function seek(t: number) {
+    if (!a.shots.length) {
+      current.value = 0;
+      return;
+    }
     current.value = Math.min(total.value, Math.max(0, t));
     let end = 0;
     const i = a.shots.findIndex((s) => (end += s.sec) > current.value);
@@ -119,7 +124,7 @@ export function usePlayback(
     play();
   }
   function retime(delta: number) {
-    if (locked.value || !Number.isFinite(delta)) return;
+    if (locked.value || !Number.isFinite(delta) || !shot.value) return;
     pause();
     const i = index.value,
       s = shot.value,

@@ -1,0 +1,18 @@
+import {build} from 'esbuild';
+import assert from 'node:assert/strict';
+const output=await build({entryPoints:['src/services/narration.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {playbackTracks,narrationLength}=await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].text).toString('base64'));
+const a={id:'a',title:'A',sec:3,narration:{key:'asset:one',duration:2}};
+const b={id:'b',title:'B',sec:4,narration:{key:'asset:two',duration:3}};
+const legacy={id:'old',key:'asset:old',kind:'配音',start:0};
+const doc={shots:[a,b],tracks:[legacy]};
+assert.deepEqual(playbackTracks(doc).map(t=>t.start),[0,0.1,3.1]);
+doc.shots=[b,a];
+assert.deepEqual(playbackTracks(doc).map(t=>t.key),['asset:old','asset:two','asset:one']);
+assert.equal(playbackTracks(doc)[2].start,4.1);
+b.sec=6;assert.equal(playbackTracks(doc)[2].start,6.1);
+doc.shots=[a];assert.equal(playbackTracks(doc).length,2);
+a.sec=1;assert.equal(playbackTracks(doc)[1].end,.9);
+assert.equal(narrationLength(4.1),4.4);
+assert.equal(doc.tracks.length,1);
+console.log('PASS narration anchoring, move, retime, delete, clip, duration and legacy preservation');

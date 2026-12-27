@@ -23,4 +23,6 @@ public class ReviewComment extends Base {
   public String legacyId;
   public String legacyParent;
   public boolean plain;
+  /** 发表时文档的版本号；旧评论为空，视为 v1。用于区分新旧版本的意见。 */
+  public Integer version;
 }

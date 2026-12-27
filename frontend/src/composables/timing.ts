@@ -68,7 +68,7 @@ export function distribute(weights: number[], seconds: number) {
 export function narration(s: Line) {
   return s.voice?.trim() || s.dialogue?.trim() || caption(s);
 }
-type FrameLine = Line & { sec: number };
+type FrameLine = Line & { sec: number; narration?: { duration:number } };
 export function cues(s: FrameLine) {
   const text = caption(s);
   if (!text) return [];
@@ -81,9 +81,9 @@ export function cues(s: FrameLine) {
     phrases.length > 1 && s.sec >= phrases.length * 0.65 ? phrases : [text];
   const durations = distribute(
     lines.map((l) => Math.max(1, Array.from(l).length)),
-    s.sec,
+    s.narration ? Math.max(0,Math.min(s.narration.duration,s.sec-0.1)) : s.sec,
   );
-  let tick = 0;
+  let tick = s.narration ? 10 : 0;
   return lines.map((line, i) => {
     const start = tick;
     tick += Math.round(durations[i] * 100);

@@ -14,10 +14,11 @@ import { type Doc, type Shot, stamp } from "./service";
 import { useDiscussion, type Note } from "./review/useDiscussion";
 import ActorLine from "./review/ActorLine.vue";
 import CommentComposer from "./review/CommentComposer.vue";
-const { doc, shot, offset } = defineProps<{
+const { doc, shot, offset, readonly = false } = defineProps<{
   doc: Doc;
   shot?: Shot;
   offset?: number;
+  readonly?: boolean;
 }>();
 const emit = defineEmits<{
   jump: [note: Note];
@@ -35,6 +36,10 @@ const scroll = ref<HTMLElement>(),
 const number = computed(() =>
   shot ? doc.shots.findIndex((s) => s.id === shot.id) + 1 : 0,
 );
+// 评论版本戳 = 发表时的工作稿编号（提交快照 v1 后工作稿变为 v2，此后意见打 v2）。
+// 无版本戳的历史评论显示“版本未知”，不得误标 v1；未知意见归入更早版本区。
+const versionLabel = (c: Note) => (c.version == null ? "版本未知" : "工作稿 v" + c.version);
+const isOlder = (c: Note) => c.version == null || c.version < doc.version;
 const groups = computed(() => {
   const targets = shot ? [shot] : [undefined, ...doc.shots];
   const byId = new Map(notes.value.map((c) => [c.id, c]));
@@ -68,6 +73,9 @@ const groups = computed(() => {
                       mine(byId.get(c.parent)!)
                     ))) ||
                 (filter.value === "仅团队可见" && c.team)))),
+      ).sort(
+        // 10.1：未解决在前，其次按版本新旧；已解决沉底但仍可见。
+        (x, y) => Number(x.done) - Number(y.done) || Number(isOlder(x)) - Number(isOlder(y)),
       ),
     }))
     .filter((g) => g.items.length);
@@ -188,12 +196,14 @@ async function download() {
           <b class="grow">{{ g.title }}</b
           >{{ g.items.length }}
         </div>
+        <template v-for="(c, i) in g.items" :key="c.id">
+        <div v-if="i > 0 && isOlder(c) && !isOlder(g.items[i - 1])" class="older-divider">
+          以下为更早版本（含版本未知）的意见
+        </div>
         <div
-          v-for="c in g.items"
-          :key="c.id"
           class="feedback"
           :data-comment="c.id"
-          :class="{ flash: flash === c.id, reply: c.parent }"
+          :class="{ flash: flash === c.id, reply: c.parent, 'note-open': !c.done, 'note-resolved': c.done }"
           @click="go(c)"
         >
           <ActorLine :actor="c" :me="mine(c)">
@@ -202,7 +212,8 @@ async function download() {
                 c.team ? "团队" : "所有人"
               }}</small
             >
-            <div v-if="mine(c)" class="relative">
+            <small class="ver" :title="c.version == null ? '历史评论，未记录发表时的工作稿版本' : '发表时工作稿为 v' + c.version + '（提交快照后工作稿编号递增）'">{{ versionLabel(c) }}</small>
+            <div v-if="mine(c) && !readonly" class="relative">
               <button
                 title="评论操作"
                 @click.stop="menu = menu === c.id ? '' : c.id"
@@ -237,7 +248,7 @@ async function download() {
             ><span class="grow" />
             <button
               :class="{ done: c.done }"
-              :disabled="!feed?.internal && !mine(c)"
+              :disabled="readonly || (!feed?.internal && !mine(c))"
               :title="c.done ? '重新打开' : '标为已解决'"
               @click="act(c, c.done ? 'open' : 'resolve')"
             >
@@ -247,6 +258,7 @@ async function download() {
             </button>
           </div>
         </div>
+        </template>
       </section>
     </div>
     <small v-if="offset != null"
@@ -255,6 +267,7 @@ async function download() {
     <small v-if="demo" style="padding: 12px"
       >本地预览可查看示例评论，登录正式工作空间后可参与讨论。</small
     >
+    <small v-else-if="readonly" style="padding: 12px">只读状态下不能发表或修改评论。</small>
     <CommentComposer
       v-else
       ref="composer"
@@ -309,6 +322,22 @@ async function download() {
   margin-top: 16px;
   color: #565853;
 }
+.older-divider {
+  font-size: 12px;
+  color: #858680;
+  border-top: 1px dashed var(--line);
+  padding: 10px 5px 2px;
+  margin-top: 10px;
+}
+.ver {
+  font-variant-numeric: tabular-nums;
+  color: #858680;
+  background: #f4f4f0;
+  border-radius: 8px;
+  padding: 1px 6px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
 .feedback {
   padding: 15px 5px 10px;
   border-bottom: 1px solid var(--line);
@@ -361,6 +390,14 @@ async function download() {
 .done {
   color: #217054;
   background: #eaf6ee;
+}
+/* 10.1：未解决意见视觉层级更高——左缘强调色；已解决整体降淡 */
+.note-open {
+  border-left: 3px solid var(--accent, #315bdb);
+  padding-left: 10px;
+}
+.note-resolved {
+  opacity: 0.72;
 }
 .note-menu {
   background: white;

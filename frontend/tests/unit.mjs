@@ -62,6 +62,7 @@ const out = await build({
       "services/export",
       "services/backup",
       "services/suggestions",
+      "services/scriptSplit",
       "storage/media",
       "components/editor/drawing",
     ]
@@ -97,7 +98,21 @@ const {
   csv,
   hit,
   layer,
+  splitScript,
+  scriptHash,
 } = m.exports;
+// 9C 脚本拆镜：双栏配对跳空行、目标时长精确合计、指纹随正文变化。
+const split = splitScript("第一句旁白\n\n第二句更长一些的旁白内容", "海边日出\n\n列车进站", true, 30);
+assert.equal(split.length, 2);
+assert.equal(split[0].desc, "海边日出");
+assert.equal(split[1].voice, "第二句更长一些的旁白内容");
+assert.equal(Math.round(split.reduce((n, s) => n + s.sec, 0) * 100), 3000);
+assert.ok(split[1].sec > split[0].sec);
+assert.equal(splitScript("", "", false).length, 0);
+assert.equal(splitScript("只有旁白", "", false)[0].title, "只有旁白");
+assert.notEqual(scriptHash("a", "", false), scriptHash("b", "", false));
+assert.equal(scriptHash("a", "", false), scriptHash("a", "", false));
+console.log("PASS script split preview allocation and hash");
 const state = initial(),
   board = state.docs[1];
 const tempo = candidates(board, [], 8, "压缩到17秒", 0);
@@ -225,3 +240,5 @@ assert.deepEqual(pace.alignVoice([lines[2], lines[2]], recording), {
 });
 assert.equal(pace.alignVoice(lines, { ...recording, peaks: [] }).hits, 0);
 console.log("PASS voice pauses, trim, subtitle splits, SRT");
+
+await import("./narration-unit.mjs");

@@ -36,7 +36,7 @@ export async function request<T>(
   if (calls.length > 40) calls.pop();
   for (let n = 0; ; n++) {
     const timeout = AbortSignal.timeout(
-      Math.max(1, Math.min(600, options.timeout || 90)) * 1000,
+      (drawing && model === "本机 SDXL" ? 310 : Math.max(1, Math.min(600, options.timeout || 90))) * 1000,
     );
     try {
       const combined = AbortSignal.any([signal, timeout]);

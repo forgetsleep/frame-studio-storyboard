@@ -30,6 +30,7 @@ const result = await build({
     export * from "./src/store";
     export * from "./src/history";
     export * from "./src/service";
+    export {loadStars, isStarred, toggleStar} from "./src/api/stars";
     export {setActivePinia,createPinia} from "pinia";
   `,
     resolveDir: process.cwd(),
@@ -87,12 +88,13 @@ store.d.docs.push(script, board);
 async function saved() {
   await delay(20);
   for (let i = 0; i < 100 && app.pending.value; i++) await delay(50);
-  assert.equal(app.status.value, "已保存");
+  assert.match(app.status.value, /^已保存 · 服务器已同步 \d{2}:\d{2}$/);
 }
 await saved();
 store.d.docs[1].shots.reverse();
-store.d.projects[1].favorite = true;
 await saved();
+await app.toggleStar(store.d.projects[1]);
+assert.equal(app.isStarred(store.d.projects[1]),true);
 const current = store.d.docs[1];
 await app.api(
   "/frame/reviews/" + app.workspaceId() + "/" + current.id,
@@ -118,7 +120,9 @@ await app.signIn(false, "frameuser", "integration-only", "");
 await app.loadWorkspace();
 assert.equal(app.workspace().docs[0].body, "第一幕");
 assert.equal(app.workspace().docs[1].shots[0].id, store.d.docs[1].shots[0].id);
-assert.equal(app.workspace().projects[1].favorite, true);
+await app.loadStars();
+assert.equal(app.isStarred(app.workspace().projects[1]), true);
+assert.notEqual(app.workspace().projects[1].favorite, true);
 assert.equal(app.workspace().docs[1].shots[0].comments[0].offset, 1.2);
 assert.equal((await app.versions(board.id)).length, 3);
 await app.renderTeam();

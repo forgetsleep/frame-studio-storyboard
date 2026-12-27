@@ -21,3 +21,7 @@ backups/
 !.env.example
 .idea/
 .vscode/
+
+# Python bytecode
+__pycache__/
+*.pyc

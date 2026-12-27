@@ -1456,18 +1456,6 @@ header .title {
     width: clamp(340px, 33%, 510px);
   }
 }
-.layer {
-  justify-content: flex-start;
-  border: 1px solid var(--line);
-  padding: 9px 12px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-.layer.active {
-  background: #e7edfc;
-  color: #364f87;
-}
 .panel .filters {
   margin-bottom: 16px;
 }
@@ -1533,4 +1521,25 @@ header .title {
   color: #222;
   padding: 4px 10px;
   flex-shrink: 0;
+}
+
+/* 10.3：分镜当前镜头、保存状态与素材/图层语义 */
+.boardContext{display:inline-flex;align-items:center;gap:7px;min-width:0;padding:4px 8px;border:1px solid var(--line);border-radius:999px;background:#fbfbf8;color:#5f625c;font-size:12px;white-space:nowrap}
+.boardContext b{color:#242423}
+.boardContext>span:not(.boardSave){max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.boardSave{color:#1d7a4c;font-weight:650}
+.boardSave.pending{color:#925715}
+.boardSave.failed{color:#b43b30}
+.boardSaveRetry{min-height:24px;padding:2px 8px;border:1px solid #e3b3ae;color:#b43b30;background:#fff}
+.shotContextBar{display:flex;align-items:center;gap:8px;padding:8px 20px;border-bottom:1px solid var(--line);background:#fbfbf8;font-size:12px;color:#62655f;overflow-x:auto;flex:none}
+.shotContextBar strong{color:#242423;white-space:nowrap}
+.shotContextBar>span{white-space:nowrap}
+.shotContextBar button{flex:none;background:#fff;border:1px solid var(--line)}
+.shotContextBar button:hover{background:#f1f1ed}
+.focusContext{display:block;margin-top:6px;color:#62655f}
+@media(max-width:760px){
+  .boardContext{order:3;max-width:100%}
+  .boardContext>span:not(.boardSave){display:none}
+  .shotContextBar{padding:7px 10px}
+  .shotContextBar>span:not(.grow){display:none}
 }

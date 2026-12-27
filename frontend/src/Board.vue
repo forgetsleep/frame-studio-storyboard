@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { collaborative, availableStatuses } from "./api/creationMode";
+import { suppressNextSave, failed as saveFailed, pending as savePending } from "./api/workspace";
 import { subtitleAt } from "./composables/timing";
 import { maySetStatus, type Project } from "./api/projectRoles";
 import { demo } from "./api/client";
 import Transfer from "./components/Transfer.vue";
 import { src, notify, read, download } from "./storage/media";
-import Assistant from "./components/ai/Assistant.vue";
-import Library from "./components/assets/Library.vue";
+import BoardChat from "./components/ai/BoardChat.vue";
+import DesignSelect from "./components/ui/DesignSelect.vue";
+import { useSaveLabel } from "./composables/useSaveLabel";
 import { computed, ref, onUnmounted, watch, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -31,14 +34,13 @@ import {
   Headphones,
   Monitor,
   Undo2,
+  Redo2,
   X,
   Bot,
   FileText,
-  Images,
   SlidersHorizontal,
   Activity,
-  Type,
-} from "lucide-vue-next";
+  Type, ChevronDown } from "lucide-vue-next";
 import { blank, id, statuses, fields, type Shot, type Doc } from "./service";
 import { useStudio } from "./store";
 const { doc: a, project } = defineProps<{
@@ -61,6 +63,8 @@ const total = computed(
 );
 const time = (t: number) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+// 10.3：分镜网格/镜头表也必须能直接确认保存状态，不依赖左下角全局小徽标。
+const saveLabel = useSaveLabel();
 const icons = {
   title: Type,
   voice: Mic,
@@ -76,12 +80,12 @@ const icons = {
 import ReviewWorkspace from "./review/ReviewWorkspace.vue";
 import { provideDiscussion } from "./review/useDiscussion";
 const { counts: commentCounts } = provideDiscussion(a.id, undefined, a);
-const inspector = ref(true),
-  toolTab = ref(0);
+const inspector = ref(true);
 const reviewTarget = ref(""),
   activityTab = ref(false);
 const shareTab = ref(false);
 function enterReview(target = "", activity = false, share = false) {
+  if (!collaborative.value && !share) return;
   shareTab.value = share;
   if (panel.value === 2) return;
   reviewTarget.value = target;
@@ -101,58 +105,112 @@ function playNote(id: string, seconds: number) {
 }
 import Grid from "./components/storyboard/Grid.vue";
 const img = (s: Shot) => s.images[s.rev];
-const panel = ref(-1),
+const integrated=!demo || import.meta.env.VITE_STUDIO_6B==="1"
+const panel = ref(integrated && route.query.assistant==="1" ? 0 : -1),
   table = ref(false),
   cols = ref(4),
   mode = ref(route.query.play ? "动态分镜" : ""),
-  review = ref(route.query.review === "1"),
-  elements = ref(false),
+  review = ref(collaborative.value && route.query.review === "1"),
   selection = ref(false),
   chosen = ref<string[]>([]),
   more = ref(""),
   drag = ref(""),
   undo = ref<string[]>([]);
-const viewMenu = ref<HTMLElement>();
-const showNotes = ref(true),
-  showGenerator = ref(true),
-  showRevisions = ref(true);
-const lastPanel = ref(0);
-watch(panel, (v) => {
-  if (v >= 0 && v !== 2) lastPanel.value = v;
-});
-function openView() {
-  const menu = viewMenu.value!;
-  const box = menu.previousElementSibling!.getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.min(innerWidth - 254, box.left)) + "px";
-  menu.style.top =
-    Math.max(8, Math.min(innerHeight - 246, box.bottom + 6)) + "px";
-  menu.togglePopover();
+function setShotStatus(value: string) {
+  const selectedShots = shots.value.filter(s => chosen.value.includes(s.id));
+  if (locked.value || !selectedShots.length || !maySetStatus(project, value)) return;
+  if (selectedShots.some(s => s.status === "已完成") && !maySetStatus(project, "已完成")) return;
+  save();
+  for (const s of selectedShots) s.status = value;
+  if (selectedShots.length === shots.value.length) {
+    a.status = value;
+    lastStatus.value = value;
+  }
+  store.touch(a, "设置镜头状态");
 }
+const showNotes = ref(true), showGenerator = ref(false), showRevisions = ref(false);
+const lastPanel = ref(0);
+watch(panel, v => { if(v>=0 && v!==2)lastPanel.value=v; });
 const locked = computed(() => panel.value === 2 || review.value);
+function afterAssistant(){
+ resetEditing()
+ if(integrated)panel.value=0
+}
+// 团队版版本历史：点旧节点只读预览网格，恢复后清预览。
+const previewDoc = ref<Doc | null>(null);
+// 方案2（Julian 2026-12-27）：入口在顶栏右侧，面板 in-flow 占右侧固定宽、网格让位不遮挡。
+const versionOpen = ref(false);
+watch(collaborative, (team) => { if (!team) versionOpen.value = false; });
+function locateShot(shotId: string) {
+  const target = previewDoc.value ?? a;
+  const i = target.shots.findIndex((s) => s.id === shotId);
+  if (i < 0) return;
+  target.selected = shotId;
+  if (previewDoc.value && a.shots.some((s) => s.id === shotId))
+    a.selected = shotId;
+  nextTick(() => {
+    document
+      .querySelectorAll(".frame")
+      [i]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+}
+function onVersionRestored() {
+  previewDoc.value = null;
+  resetEditing();
+}
 function resetEditing() {
   editing.value = more.value = drag.value = "";
   chosen.value = [];
   selection.value = false;
   undo.value = [];
   redo.value = [];
+  lastStatus.value = a.status;
   panel.value = -1;
+  // 版本恢复后播放头归零，避免新总长变短时播放头越界。
+  pause();
+  current.value = 0;
 }
 const redo = ref<string[]>([]),
   help = ref<HTMLDialogElement>();
+// 撤销快照含镜头、状态与选中镜：只存镜头会在状态变更后撤销出“镜头回退、状态未回退”的错乱。
+type BoardSnapshot = { shots: Shot[]; status: string; selected: string };
+function snapshot(): string {
+  return JSON.stringify({ shots: a.shots, status: a.status, selected: a.selected });
+}
+function parseSnapshot(raw: string): BoardSnapshot {
+  const value = JSON.parse(raw);
+  if (Array.isArray(value))
+    return { shots: value, status: a.status, selected: a.selected };
+  return value as BoardSnapshot;
+}
 function save() {
   redo.value = [];
-  undo.value.push(JSON.stringify(a.shots));
+  undo.value.push(snapshot());
   if (undo.value.length > 35) undo.value.shift();
+}
+const lastStatus = ref(a.status);
+function changeStatus() {
+  if (a.status === lastStatus.value) return;
+  redo.value = [];
+  undo.value.push(
+    JSON.stringify({ shots: a.shots, status: lastStatus.value, selected: a.selected }),
+  );
+  if (undo.value.length > 35) undo.value.shift();
+  lastStatus.value = a.status;
+  store.touch(a);
 }
 function restore(forward = false) {
   const stack = forward ? redo : undo,
     other = forward ? undo : redo;
   editing.value = "";
   if (!locked.value && stack.value.length) {
-    other.value.push(JSON.stringify(a.shots));
+    other.value.push(snapshot());
+    if (other.value.length > 35) other.value.shift();
     const existing = new Map(a.shots.map((s) => [s.id, s]));
-    const previous: Shot[] = JSON.parse(stack.value.pop()!);
-    for (const s of previous) {
+    const previous = parseSnapshot(stack.value.pop()!);
+    // 空快照（如 0 镜文档的新增）撤销时不崩溃，补一空白镜兜底。
+    if (!previous.shots.length) previous.shots.push(blank());
+    for (const s of previous.shots) {
       const now = existing.get(s.id);
       if (now) s.comments = now.comments;
       if (!demo && now && now.images.length > s.images.length) {
@@ -165,8 +223,12 @@ function restore(forward = false) {
         s.rev = now.rev;
       }
     }
-    a.shots = previous;
-    if (!previous.some((s) => s.id === a.selected)) a.selected = previous[0].id;
+    a.shots = previous.shots;
+    a.status = previous.status;
+    lastStatus.value = previous.status;
+    if (!previous.shots.some((s) => s.id === previous.selected))
+      a.selected = previous.shots[0].id;
+    else a.selected = previous.selected;
     chosen.value = [];
     more.value = "";
     store.touch(a, "撤销");
@@ -214,9 +276,36 @@ function drop(i: number) {
   drag.value = "";
   store.touch(a, "调整镜序");
 }
+// 键盘/触摸排序路径（与拖拽等价，同样进撤销栈）。
+function move(i: number, delta: number) {
+  const j = i + delta;
+  if (locked.value || j < 0 || j >= a.shots.length) return;
+  save();
+  a.shots.splice(j, 0, ...a.shots.splice(i, 1));
+  a.selected = a.shots[j].id;
+  store.touch(a, "调整镜序");
+}
+// 0 镜文档防护：服务端/恢复/撤销出 0 镜时自动补一空白镜，保证各处不空引用。
+// 仅本地占位，不触发保存：只读打开或尚未编辑时不得因补空镜产生写入；
+// 首次真实编辑会把该空白镜随改动一起保存。
+watch(
+  () => a.shots.length,
+  (n) => {
+    if (!n) {
+      suppressNextSave();
+      a.shots.push(blank());
+    }
+  },
+  { immediate: true },
+);
+function openScriptPanel() {
+  if (editor.value && !editor.value.check()) return;
+  mode.value = "";
+  chosen.value = [];
+  selection.value = false;
+  panel.value = 0;
+}
 function focus(s: Shot) {
-  elements.value = false;
-  toolTab.value = 0;
   if (panel.value === 2) return;
   a.selected = s.id;
   mode.value = "编辑器";
@@ -245,7 +334,6 @@ function image(url: string, target = shot.value) {
   }
   store.touch(a, "更新画面");
 }
-import Revisions from "./components/assets/Revisions.vue";
 function receive(e: DragEvent, i: number) {
   const key = e.dataTransfer?.getData("application/x-frame");
   if (key && store.d.catalog[key]) {
@@ -257,20 +345,8 @@ function receive(e: DragEvent, i: number) {
 }
 import Generate from "./components/editor/Generate.vue";
 import CanvasEditor from "./components/editor/CanvasEditor.vue";
-const linkRole = ref("参考图");
-function attachAsset(e: Event) {
-  const input = e.target as HTMLSelectElement;
-  if (input.value) {
-    (shot.value.attachments ??= []).push({
-      key: input.value,
-      role: linkRole.value,
-    });
-    store.d.catalog[input.value].used = Date.now();
-    input.value = "";
-    store.touch(a, "关联素材");
-  }
-}
 const editor = ref<InstanceType<typeof CanvasEditor>>();
+const copyKeys = ["title","voice","desc","size","cast","sound"] as const;
 const revisionKey = ref(0);
 function switchRevision(delta: number) {
   const s = shot.value;
@@ -297,6 +373,7 @@ async function downloadRevision() {
     notify("无法读取当前图片修订");
   }
 }
+import { Lock, Unlock, Play as StagePlay, Pause as StagePause } from "lucide-vue-next";
 function jump(i: number) {
   if (mode.value === "动态分镜") pause();
   if (!a.shots[i] || (editor.value && !editor.value.check())) return;
@@ -310,6 +387,7 @@ function close() {
   mode.value = "";
 }
 import Version from "./Version.vue";
+import TeamVersionHistory from "./TeamVersionHistory.vue";
 import Comments from "./Comments.vue";
 import type { Note } from "./review/useDiscussion";
 const previewComments = ref<InstanceType<typeof Comments>>();
@@ -334,25 +412,50 @@ function togglePanel() {
   if (mode.value === "动态分镜") previewPanel.value = !previewPanel.value;
   else inspector.value = !inspector.value;
 }
-const tabs = ["助手", "评论", "分镜脚本", "图像", "字段设置", "活动"];
+const tabs = ["绘镜助手", "评论", "分镜脚本", "字段设置", "活动"];
 const draft = ref<Shot[]>([]),
   editing = ref("");
-const library = computed(() => [
-  ...new Set<string>(
-    store.d.docs.flatMap((b) => b.shots.flatMap((s) => s.images)),
-  ),
-]);
 watch(panel, (v) => {
   if (v === 2) {
     draft.value = JSON.parse(JSON.stringify(a.shots));
+    addedFields.value = {};
     selection.value = false;
     chosen.value = [];
     more.value = "";
   }
 });
+/* 分镜脚本面板：折叠卡片、空字段胶囊、未保存计数（原型 2026-12-26 Julian 验收）。 */
+const addedFields = ref<Record<string, boolean>>({});
+const chipFields = new Set(["size", "camera", "cast"]);
+const scriptDirty = computed(() => {
+  let n = 0;
+  draft.value.forEach((row, i) => {
+    const orig = a.shots[i];
+    if (!orig) return;
+    for (const k of a.order) if (String(row[k] ?? "") !== String(orig[k] ?? "")) n++;
+  });
+  return n;
+});
+const scriptTotal = computed(() =>
+  draft.value.reduce((sum, row) => sum + (Number(row.sec) || 0), 0),
+);
+function fieldShown(i: number, k: string) {
+  const v = draft.value[i]?.[k as keyof Shot];
+  return (v !== "" && v !== undefined && v !== null) || addedFields.value[i + ":" + k];
+}
+function addField(i: number, k: string) {
+  addedFields.value = { ...addedFields.value, [i + ":" + k]: true };
+  nextTick(() =>
+    document
+      .querySelector<HTMLTextAreaElement>(`[data-script-field="${i}:${k}"]`)
+      ?.focus(),
+  );
+}
 function apply() {
   save();
   draft.value.forEach((s, i) => {
+    // 脚本面板打开期间镜数可能已变，越界行直接跳过不崩溃。
+    if (!a.shots[i]) return;
     for (const k of a.order) {
       if (k === "sec")
         a.shots[i].sec = Math.max(0.1, Math.min(3600, Number(s.sec) || 1));
@@ -374,6 +477,17 @@ const line = computed(() =>
 function key(e: KeyboardEvent) {
   if (review.value) return;
   if (document.querySelector("dialog[open],.veil")) return;
+  const mod = e.ctrlKey || e.metaKey,
+    k = e.key.toLowerCase();
+  // ⌘S 在任何焦点（含输入框/文本框）都拦截：等待保存完成并反馈结果，
+  // 绝不在输入框内触发浏览器“保存网页”。
+  if (mod && k === "s") {
+    e.preventDefault();
+    if (locked.value) return;
+    if (editor.value) editor.value.save();
+    else void store.saveNow().catch(() => {});
+    return;
+  }
   if (
     e.isComposing ||
     (e.target as HTMLElement)?.closest(
@@ -381,24 +495,14 @@ function key(e: KeyboardEvent) {
     )
   )
     return;
-  const mod = e.ctrlKey || e.metaKey,
-    k = e.key.toLowerCase();
   if (!mode.value && !locked.value) {
-    if (mod && ["a", "d", "s"].includes(k)) {
+    if (mod && ["a", "d"].includes(k)) {
       e.preventDefault();
       if (k === "a") {
         selection.value = true;
         chosen.value = shots.value.map((s) => s.id);
       }
       if (k === "d") add(index.value + 1, shot.value);
-      if (k === "s") {
-        try {
-          store.persistRevision(a);
-          if (demo) notify("当前稿已保存");
-        } catch {
-          notify("存储空间不足");
-        }
-      }
     }
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
@@ -441,6 +545,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   <ReviewWorkspace
     v-if="review"
     :doc="a"
+    :project="project"
     :initial="reviewTarget"
     :activity="activityTab"
     :sharing="shareTab"
@@ -469,23 +574,19 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                 @change="store.touch(a)"
                 :style="{ width: Math.max(6, a.name.length + 1) + 'em' }"
               /><Version
-                @restored="resetEditing"
+                v-if="!collaborative"
+                @restored="onVersionRestored"
+                @view="previewDoc = $event"
+                @locate="locateShot"
                 :doc="a"
                 :disabled="locked"
-              /><select
-                v-model="a.status"
-                aria-label="分镜状态"
-                :data-status="a.status"
-                :disabled="locked"
-                @change="store.touch(a)"
-              >
-                <option
-                  v-for="s in statuses"
-                  :disabled="!maySetStatus(project, s)"
-                >
-                  {{ s }}
-                </option></select
-              ><small><Clock3 />{{ time(total) }}</small>
+              /><small><Clock3 />{{ time(total) }}</small>
+              <span class="boardContext" role="status" aria-label="当前镜头与保存状态">
+                <b>当前镜头 {{ index + 1 }} / {{ shots.length }}</b>
+                <span>{{ shot?.title || "未命名镜头" }}</span>
+                <span class="boardSave" :class="{ failed: saveFailed, pending: savePending && !saveFailed }">{{ saveLabel }}</span>
+                <button v-if="saveFailed && !demo" class="boardSaveRetry" @click="void store.saveNow().catch(() => {})">重试保存</button>
+              </span>
             </div>
           </div>
           <button
@@ -494,6 +595,13 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             @click="restore()"
           >
             <Undo2 />
+          </button>
+          <button
+            title="重做"
+            :disabled="locked || !redo.length"
+            @click="restore(true)"
+          >
+            <Redo2 />
           </button>
           <Transfer
             :doc="a"
@@ -511,7 +619,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           >
             <Share2 /><span>分享</span>
           </button>
-          <div class="row toggle">
+          <div v-if="collaborative" class="row toggle">
             <button :class="{ active: !review }" @click="review = false">
               <Pencil />编辑</button
             ><button
@@ -522,13 +630,23 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               <MessageCircle />审阅
             </button>
           </div>
+          <Version
+            v-if="collaborative"
+            :team-open="versionOpen"
+            @team-toggle="versionOpen = !versionOpen"
+            @restored="onVersionRestored"
+            @view="previewDoc = $event"
+            @locate="locateShot"
+            :doc="a"
+            :disabled="locked"
+          />
         </div>
       </header>
-      <div class="row tools">
+      <div class="row tools" role="toolbar" aria-label="分镜视图与操作">
         <div class="row switch">
-          <button :class="{ active: !table }" @click="table = false">
+          <button :class="{ active: !table }" :aria-pressed="!table" @click="table = false">
             <LayoutGrid />分镜网格</button
-          ><button :class="{ active: table }" @click="table = true">
+          ><button :class="{ active: table }" :aria-pressed="table" @click="table = true">
             <Table2 />镜头表
           </button>
         </div>
@@ -554,45 +672,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             <Plus />
           </button>
         </div>
-        <button title="显示选项" :disabled="locked" @click="openView">
-          <Eye />
-        </button>
-        <div class="viewOptions" ref="viewMenu" popover>
-          <strong>显示选项</strong>
-          <template v-if="!table">
-            <label
-              >画面提示词<input type="checkbox" v-model="showGenerator"
-            /></label>
-            <label
-              >脚本与镜头信息<input type="checkbox" v-model="showNotes"
-            /></label>
-            <label
-              >图片版本与锁定<input type="checkbox" v-model="showRevisions"
-            /></label>
-            <button
-              @click="
-                showNotes =
-                  showGenerator =
-                  showRevisions =
-                    !(showNotes || showGenerator || showRevisions)
-              "
-            >
-              {{
-                showNotes || showGenerator || showRevisions
-                  ? "只看画面"
-                  : "全部展开"
-              }}
-            </button>
-          </template>
-          <button
-            @click="
-              panel = 4;
-              viewMenu?.hidePopover();
-            "
-          >
-            <SlidersHorizontal />字段与顺序
-          </button>
-        </div>
+        <button title="字段设置" :aria-pressed="panel===3" @click="panel=panel===3?-1:3"><SlidersHorizontal/>字段设置</button>
         <button
           :disabled="locked"
           :class="{ active: selection }"
@@ -604,20 +684,18 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <CheckSquare />{{ selection ? "取消选择" : "选择" }}</button
         ><button v-if="selection" @click="chosen = shots.map((s) => s.id)">
           全选</button
-        ><button v-if="chosen.length" @click="remove(chosen)">
+        ><select v-if="chosen.length" aria-label="所选镜头状态" :value="''" @change="setShotStatus(($event.target as HTMLSelectElement).value)">
+          <option disabled value="">设置 {{chosen.length}} 个镜头状态</option>
+          <option v-for="s in ['草稿','制作中','审阅中','已完成']" :value="s" :disabled="!maySetStatus(project,s)">{{s}}</option>
+        </select><button v-if="chosen.length" @click="remove(chosen)">
           删除 {{ chosen.length }}</button
         ><span class="grow" /><button
-          :disabled="locked"
-          @click="add(shots.length)"
-        >
-          <Plus />添加镜头</button
-        ><button
           class="soft"
           :disabled="panel === 2"
           @click="mode = '动态分镜'"
         >
           <Play />动态预览</button
-        ><button title="快捷键" @click="help?.showModal()">⌘</button>
+        >
         <dialog ref="help" class="shortcuts">
           <h3>键盘快捷键</h3>
           <p>空格　播放或暂停　　Esc　退出聚焦</p>
@@ -627,29 +705,35 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <p>⌘ S　保存当前稿 / 新图片修订</p>
           <button class="black" @click="help?.close()">关闭</button>
         </dialog>
-        <button title="AI 创作助手" @click="panel = 0"><Bot />助手</button
-        ><button title="侧栏" @click="panel = panel < 0 ? lastPanel : -1">
-          <PanelRight />
-        </button>
+        <button title="绘镜助手" aria-label="绘镜助手" :aria-expanded="panel===0" @click="panel = panel===0 ? -1 : 0"><Bot />绘镜助手</button>
       </div>
       <div v-if="panel === 2" class="notice">
         分镜脚本编辑中 · 保存后同步到网格
       </div>
+      <div v-if="previewDoc" class="preview-bar" role="status">
+        <span>
+          正在查看旧版本 · 只读 — v{{ previewDoc.version }}《{{ previewDoc.name }}》
+        </span>
+        <span class="grow" />
+        <button class="black" @click="previewDoc = null">回到当前版本</button>
+      </div>
       <Grid
         @review="enterReview"
-        :doc="a"
+        :doc="previewDoc ?? a"
         :table="table"
         :notes="showNotes"
         :generator="showGenerator"
         :revisions="showRevisions"
         :cols="cols"
-        :locked="locked"
+        :locked="locked || !!previewDoc"
         :icons="icons"
         :focus="focus"
         :receive="receive"
         :change="change"
         :add="add"
         :remove="remove"
+        :save="save"
+        :move="move"
         v-model:panel="panel"
         v-model:chosen="chosen"
         v-model:selection="selection"
@@ -661,11 +745,11 @@ onUnmounted(() => window.removeEventListener("keydown", key));
     <aside v-if="panel >= 0" class="panel side">
       <div class="row tabs">
         <button
-          v-for="(t, i) in tabs"
+          v-for="(t, i) in tabs" v-show="collaborative || (i !== 1 && i !== 4)"
           :title="t"
           :class="{ active: i === panel }"
-          :disabled="panel === 2 && (i === 1 || i === 5)"
-          @click="i === 1 || i === 5 ? enterReview('', i === 5) : (panel = i)"
+          :disabled="panel === 2 && (i === 1 || i === 4)"
+          @click="i === 1 || i === 4 ? enterReview('', i === 4) : (panel = i)"
         >
           <component
             :is="
@@ -673,95 +757,101 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                 Bot,
                 MessageCircle,
                 FileText,
-                Images,
                 SlidersHorizontal,
                 Activity,
               ][i]
             "
-          /></button
-        ><button title="关闭侧栏" @click="panel = -1"><X /></button>
+          /><span>{{ ["助手", "评论", "脚本", "字段", "活动"][i] }}</span></button
+        ><button class="tabClose" title="关闭侧栏" aria-label="关闭侧栏" @click="panel = -1"><X /></button>
       </div>
-      <h3>{{ tabs[panel] }}</h3>
-      <template v-if="panel === 0"
-        ><Assistant :doc="a" :chosen="chosen" @applied="resetEditing" />
-      </template>
+      <h3 v-if="panel !== 0">{{ tabs[panel] }}</h3>
+      <BoardChat v-if="panel===0" :key="a.id" :doc="a" :chosen="chosen"/>
       <template v-if="panel === 2">
-        <div class="draft" v-for="(s, i) in draft">
-          <strong>镜头 {{ i + 1 }}</strong
-          ><label v-for="k in a.order" :class="k"
-            >{{ fields[k]
-            }}<input
-              v-if="k === 'sec'"
-              type="number"
-              v-model.number="s.sec"
-            /><textarea v-else rows="1" v-model="s[k]" />
-          </label>
-        </div>
-        <div class="row save">
-          <button @click="panel = -1">取消</button
-          ><button class="black" @click="apply">保存脚本</button>
-        </div>
-      </template>
-      <template v-if="panel === 3">
-        <button class="black" @click="focus(shot)">
-          打开画布 · 镜头 {{ index + 1 }}
-        </button>
-        <hr />
-        <Revisions
-          :shot="shot"
-          :readonly="locked"
-          :key="shot.id + ':' + shot.images.length"
-          @change="
-            save();
-            store.touch(a);
-          "
-        />
-        <hr />
-        <div class="row wrap" v-if="!locked">
-          <select v-model="linkRole">
-            <option
-              v-for="role in [
-                '参考图',
-                '角色',
-                '场景',
-                '道具',
-                '音频',
-                '视频',
-                '背景音乐',
-                '附件',
-              ]"
-            >
-              {{ role }}
-            </option>
-          </select>
-          <select @change="attachAsset">
-            <option value="">关联素材…</option>
-            <option
-              v-for="key in store.d.assets.filter(
-                (k) => !store.d.catalog[k].trash,
-              )"
-              :value="key"
-            >
-              {{ store.d.catalog[key].name }}
-            </option>
-          </select>
-        </div>
-        <div class="row" v-for="(link, i) in shot.attachments">
-          {{ link.role }} · {{ store.d.catalog[link.key]?.name }}
-          <button v-if="!locked" @click="shot.attachments.splice(i, 1)">
-            解除
-          </button>
-        </div>
-        <Library picker @pick="image($event)" />
-        <details>
-          <summary>已有镜头</summary>
-          <div class="gallery">
-            <img v-for="k in library" :src="src(k)" @click="image(k)" />
+        <section class="scriptPaperWrap" aria-label="分镜脚本">
+          <div class="scriptPaper">
+            <div class="scriptDocHead">
+              <h3>分镜脚本</h3>
+              <span>共 {{ draft.length }} 镜 · {{ scriptTotal.toFixed(1) }} 秒</span>
+            </div>
+            <article v-for="(row, i) in draft" :key="row.id" class="scriptShot">
+              <div class="scriptRail">
+                {{ i + 1 }}
+                <label class="scriptSec">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    :aria-label="'镜头 ' + (i + 1) + ' 时长（秒）'"
+                    v-model.number="row.sec"
+                  />s
+                </label>
+              </div>
+              <div class="scriptShotBody">
+                <template v-for="k in a.order" :key="k">
+                  <label
+                    v-if="k !== 'sec' && !chipFields.has(k) && fieldShown(i, k)"
+                    class="scriptLine"
+                    :class="'scriptF-' + k"
+                  >
+                    <textarea
+                      rows="1"
+                      :data-script-field="i + ':' + k"
+                      :aria-label="'镜头 ' + (i + 1) + ' ' + fields[k]"
+                      :placeholder="fields[k] + '…'"
+                      v-model="row[k]"
+                    />
+                  </label>
+                  <span
+                    v-else-if="chipFields.has(k) && fieldShown(i, k)"
+                    class="scriptChip"
+                    :class="'scriptChip-' + k"
+                  >
+                    <input
+                      :data-script-field="i + ':' + k"
+                      :aria-label="'镜头 ' + (i + 1) + ' ' + fields[k]"
+                      :placeholder="fields[k]"
+                      v-model="row[k]"
+                    />
+                    <span
+                      v-if="a.shots[i] && String(row[k] ?? '') !== String(a.shots[i][k] ?? '')"
+                      class="scriptDirtyDot"
+                    ></span>
+                  </span>
+                </template>
+                <button
+                  v-for="k in a.order.filter((key) => key !== 'sec' && !fieldShown(i, key))"
+                  :key="'ghost-' + k"
+                  class="scriptGhost"
+                  :class="'scriptG-' + k"
+                  @click="addField(i, k)"
+                >
+                  ＋ {{ fields[k] }}
+                </button>
+              </div>
+            </article>
           </div>
-        </details>
+          <div class="scriptPaperFoot">
+            <button class="scriptBtn scriptBtnClose" @click="panel = -1">关闭</button>
+            <button class="scriptBtn scriptBtnSave" :disabled="!scriptDirty" @click="apply">
+              保存脚本<template v-if="scriptDirty"> · {{ scriptDirty }} 处修改</template>
+            </button>
+          </div>
+          <p class="scriptPaperStatus">
+            {{ scriptDirty ? "未保存修改 " + scriptDirty + " 处" : "点任意一行就能改，改完保存才生效" }}
+          </p>
+        </section>
       </template>
-      <Fields v-if="panel === 4" :doc="a" :icons="icons" />
+      <Fields v-if="panel === 3" :doc="a" :icons="icons" />
     </aside>
+    <TeamVersionHistory
+      v-if="collaborative && versionOpen"
+      :doc="a"
+      :disabled="locked"
+      @close="versionOpen = false"
+      @view="previewDoc = $event"
+      @locate="locateShot"
+      @restored="onVersionRestored"
+    />
 
     <div
       v-if="mode"
@@ -803,7 +893,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           v-if="mode === '编辑器'"
           ref="editor"
           :key="shot.id + revisionKey"
-          :shot="shot"
+          :shot="shot" :project-id="project.id" :document-id="a.id"
           @save="image($event)"
           ><div v-if="shot.images.length" class="revisionBar row">
             <button
@@ -825,11 +915,19 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             >
               <ChevronRight />
             </button>
+            <button v-if="!locked" :disabled="editor?.dirty || editor?.busy"
+              :title="editor?.dirty ? '保存修改后可锁定' : shot.locked ? '解锁当前画面' : '锁定当前画面'"
+              @click="shot.locked=!shot.locked; store.touch(a)">
+              <Lock v-if="shot.locked"/><Unlock v-else/>
+            </button>
             <button title="下载当前修订" @click="downloadRevision">
               <Download />
             </button></div
         ></CanvasEditor>
-        <div v-else class="stage">
+        <div v-else class="stage screeningStage">
+          <button class="stagePlay" :class="{running:playback.playing.value}" :aria-label="playback.playing.value?'暂停预览':'播放预览'" @click="play">
+            <StagePause v-if="playback.playing.value"/><StagePlay v-else/>
+          </button>
           <img v-if="img(shot)" :src="src(img(shot))" /><span v-else>{{
             shot.title || "尚无画面"
           }}</span>
@@ -840,6 +938,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           >
         </div>
         <Timeline
+          :showNavigator="!previewPanel"
+          @edit="focus(shots[$event])"
           @cue="showCue"
           v-if="mode === '动态分镜'"
           :doc="a"
@@ -877,7 +977,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               </option>
             </select>
             <button
-              v-if="mode === '编辑器'"
+              v-if="collaborative && mode === '编辑器'"
               title="查看镜头评论"
               @click="
                 close();
@@ -901,39 +1001,26 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               <ChevronRight />
             </button>
           </div>
+          <small class="focusContext">正在编辑第 {{ index + 1 }} / {{ shots.length }} 镜 · {{ shot?.title || "未命名镜头" }} · {{ saveLabel }}</small>
           <small v-if="editor?.dirty">画布尚未保存</small>
-          <div v-if="mode === '编辑器'" class="row filters">
-            <button :class="{ on: !elements }" @click="elements = false">
-              画面设计
-            </button>
-            <button :class="{ on: elements }" @click="elements = true">
-              元素与图层
-            </button>
+          <div v-if="mode === '编辑器'" class="row filters shotModes">
+            <button class="on" aria-pressed="true">生成画面</button>
+            <button @click="openScriptPanel">脚本与运镜</button>
           </div>
         </div>
-        <section class="stack" v-if="elements && mode === '编辑器'">
-          <strong>图层 · {{ editor?.layers.length }}</strong>
-          <button
-            class="row layer"
-            v-for="layer in editor?.layers"
-            :key="layer.index"
-            :class="{ active: editor?.selected === layer.index }"
-            @click="editor?.selectLayer(layer.index)"
-          >
-            {{ layer.index + 1 }}　{{ layer.label }}
-          </button>
-          <hr />
-          <strong>素材库</strong>
-          <Library picker @pick="editor?.add($event)" />
-        </section>
+        <details class="frameCopy" v-if="mode==='编辑器'">
+          <summary><b>文本</b><span>{{[shot.title,shot.voice,shot.desc].filter(Boolean).join(' · ') || '填写镜头文字'}}</span></summary>
+          <label v-for="k in copyKeys" :key="k">{{fields[k]}}
+            <textarea rows="1" :aria-label="'镜头'+fields[k]" :value="shot[k]" @input="change(shot,k,($event.target as HTMLTextAreaElement).value)" @blur="editing=''"/>
+          </label>
+        </details>
         <Generate
-          v-model:tab="toolTab"
-          v-if="!elements && mode === '编辑器'"
-          :key="shot.id"
+          v-if="mode === '编辑器'"
+          :key="shot.id + revisionKey"
           :shot="shot"
           :shots="shots"
           :ratio="editor?.ratio"
-          @use="editor?.add($event)"
+          @use="editor?.addGenerated($event)"
         />
         <template v-if="mode === '动态分镜'">
           <details class="previewText" open>
@@ -951,7 +1038,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               </label>
             </div>
           </details>
-          <Comments
+          <Comments v-if="collaborative"
             ref="previewComments"
             :doc="a"
             :shot="shot"
@@ -1167,5 +1254,375 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   .animatic .frameHead {
     padding: 6px 0;
   }
+}
+</style>
+
+<style scoped>
+.shotModes {display:flex; padding:4px; gap:4px; background:#eef1f6; border-radius:10px; margin:10px 0 16px}
+.shotModes button {flex:1; justify-content:center; font-size:13px; padding:9px 5px; color:#526077; border-radius:7px}
+.shotModes button[aria-pressed=true] {background:white; color:#2e4e96; font-weight:600; box-shadow:0 1px 4px #192f5318}
+</style>
+
+<style scoped>
+.frameHead .filters.shotModes {background:none;padding:0;margin:6px 0 0;border-radius:0;gap:24px}
+.frameHead .filters.shotModes button {flex:none;background:none;font-size:15px;border-radius:0;color:#858582;padding:11px 0;border-bottom:2px solid transparent}
+.frameHead .filters.shotModes .on {color:#161616;border-color:#181818;font-weight:650}
+.frameHead .filters.shotModes .backScript {font-size:12px;color:#686866}
+</style>
+<style scoped>
+.frameCopy {padding:11px 18px;border-bottom:1px solid #e9e9e4;font-size:13px}
+.frameCopy summary {cursor:pointer;display:flex;gap:12px;align-items:center}
+.frameCopy summary::-webkit-details-marker{display:none}
+.frameCopy summary b,.frameCopy label {color:#73736d;font-size:12px}
+.frameCopy summary span {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.frameCopy summary:after {content:'⌄';padding:2px 7px 5px;border-radius:5px;background:#f6f6f3}
+.frameCopy[open] summary:after {transform:rotate(180deg)}
+.frameCopy label {display:grid;grid-template-columns:44px 1fr;align-items:center;margin:8px 0}
+.frameCopy textarea {field-sizing:content;min-width:0;padding:8px;color:#242421;line-height:1.5;border:1px solid #edede8;border-radius:7px}
+</style>
+
+<style scoped>
+</style>
+
+<style scoped>
+.screeningStage{position:relative;isolation:isolate}
+.stagePlay{position:absolute;inset:0;display:grid;place-items:center;width:100%;height:100%;background:transparent!important;z-index:2;opacity:0;transition:opacity .15s}
+.stagePlay:hover,.stagePlay:focus-visible{opacity:1}
+.stagePlay.running:hover:not(:focus-visible){animation:fadePlay 1s ease-out forwards}
+@keyframes fadePlay{0%,35%{opacity:1}100%{opacity:0}}
+.stagePlay svg{background:#141414b8;border:1px solid #ffffff60;color:white;border-radius:50%;width:52px;height:52px;padding:14px}
+.frameHead button[aria-expanded=true]{background:#eee}
+</style>
+
+<style scoped>
+.assistantHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.assistantHeading h3{margin:0;font-size:18px}
+.panel.side:has(.boardChat){display:flex;flex-direction:column;overflow:hidden}
+.panel.side:has(.boardChat)>.tabs,.panel.side:has(.boardChat)>h3{flex:none}
+</style>
+
+<style scoped>
+/* 侧栏分段控件贴近助手原型：玻璃底、图标加文字标签。 */
+.panel.side > .tabs {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid rgba(36, 36, 35, 0.1);
+  border-radius: 12px;
+  background: rgba(246, 246, 241, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+.panel.side > .tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ds-muted, #5f625c);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.panel.side > .tabs button svg { width: 16px; height: 16px; flex: none; }
+.panel.side > .tabs button.active {
+  background: #fff;
+  color: var(--ds-ink, #242423);
+  box-shadow: 0 1px 4px rgba(24, 26, 40, 0.1);
+}
+.panel.side > .tabs .tabClose { flex: none; width: 40px; padding: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .panel.side > .tabs button { transition: none !important; }
+}
+</style>
+
+<style scoped>
+/* 分镜脚本面板：与绘镜助手、字段设置同一套浅色玻璃。 */
+.scriptPanel {
+  padding: 16px;
+  border: 1px solid rgba(36, 36, 35, 0.1);
+  border-radius: 20px;
+  background:
+    radial-gradient(420px 240px at 88% -60px, rgba(49, 91, 219, 0.16), transparent 65%),
+    radial-gradient(360px 260px at -80px 108%, rgba(29, 122, 76, 0.1), transparent 65%),
+    linear-gradient(168deg, #f4f6fb 0%, #f6f6f1 46%, #f2f4ef 100%);
+  box-shadow: 0 18px 44px rgba(24, 26, 40, 0.1);
+}
+.scriptHead { display: flex; align-items: flex-end; gap: 10px; padding: 2px 4px 4px; }
+.scriptHead p { flex: 1; margin: 0; font-size: 13px; line-height: 1.55; color: var(--ds-muted, #5f625c); }
+.scriptHead span { flex: none; font-size: 13px; color: var(--ds-muted, #5f625c); font-variant-numeric: tabular-nums; }
+.scriptCard {
+  margin-top: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 2px 10px rgba(24, 26, 40, 0.04);
+  overflow: hidden;
+  transition: box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptCard.open { box-shadow: 0 10px 28px rgba(24, 26, 40, 0.09); }
+.scriptCardHead {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.scriptThumb { flex: none; width: 56px; height: 38px; border-radius: 9px; object-fit: cover; }
+.scriptThumbFallback {
+  background:
+    radial-gradient(circle at 50% 38%, #fff3d6 0 6px, rgba(255, 243, 214, 0) 7px),
+    linear-gradient(180deg, #f7c98b 0%, #e88ca0 42%, #5b7fb8 43%, #33507e 100%);
+}
+.scriptShotMain { flex: 1; min-width: 0; }
+.scriptShotMain b {
+  display: block; font-size: 15px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.scriptShotMain small {
+  display: block; margin-top: 2px; font-size: 13px; color: var(--ds-muted, #5f625c);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.scriptDur {
+  flex: none; min-height: 28px; padding: 0 10px;
+  display: flex; align-items: center;
+  border-radius: 999px; background: rgba(36, 36, 35, 0.05);
+  color: var(--ds-ink-2, #3d3f3c); font-size: 13px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.scriptChev { flex: none; color: #9a9d96; transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+.scriptCard.open .scriptChev { transform: rotate(180deg); }
+.scriptBody { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+.scriptCard.open .scriptBody { grid-template-rows: 1fr; }
+.scriptBodyIn { overflow: hidden; min-height: 0; }
+.scriptFields { padding: 2px 12px 12px; display: flex; flex-direction: column; }
+.scriptField {
+  display: flex; gap: 10px; padding: 8px; border-radius: 12px;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptField:hover { background: rgba(255, 255, 255, 0.75); }
+.scriptField:focus-within { background: #fff; box-shadow: 0 0 0 2px rgba(49, 91, 219, 0.28); }
+.scriptFlabel {
+  flex: none; width: 64px; padding-top: 3px;
+  display: flex; align-items: flex-start; gap: 6px;
+  font-size: 13px; font-weight: 600; color: var(--ds-muted, #5f625c);
+}
+.scriptDot { flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; }
+.scriptField textarea, .scriptField input {
+  flex: 1; min-width: 0; padding: 0;
+  border: 0; outline: none; resize: none; background: transparent;
+  font: inherit; font-size: 15px; line-height: 1.65; color: var(--ds-ink, #242423);
+  field-sizing: content;
+}
+.scriptEdited {
+  flex: none; width: 7px; height: 7px; margin-top: 8px; border-radius: 50%;
+  background: var(--ds-accent, #315bdb); opacity: 0; transform: scale(0.4);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptField.dirty .scriptEdited { opacity: 1; transform: scale(1); }
+.scriptAddRow { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+.scriptAdd {
+  min-height: 36px; padding: 0 12px;
+  border: 1px dashed rgba(36, 36, 35, 0.22); border-radius: 999px;
+  background: transparent; color: var(--ds-muted, #5f625c);
+  font-size: 13px; font-weight: 600;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptAdd:hover {
+  background: var(--ds-accent-soft, #edf2ff);
+  color: var(--ds-accent, #315bdb);
+  border-color: rgba(49, 91, 219, 0.4);
+  border-style: solid;
+}
+.scriptFoot {
+  position: sticky; bottom: 0;
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 14px; padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 18px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  box-shadow: 0 10px 28px rgba(24, 26, 40, 0.1);
+}
+.scriptStatus {
+  flex: 1; min-width: 0; font-size: 13px; color: var(--ds-muted, #5f625c);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.scriptCancel {
+  min-height: 42px; padding: 0 16px;
+  border: 1px solid rgba(36, 36, 35, 0.1); border-radius: 999px;
+  background: #fff; color: var(--ds-ink-2, #3d3f3c);
+  font-size: 15px; font-weight: 600;
+}
+.scriptSave {
+  min-height: 42px; padding: 0 22px;
+  border: 0; border-radius: 999px;
+  background: var(--ds-accent, #315bdb); color: #fff;
+  font-size: 15px; font-weight: 600;
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptSave:hover:not(:disabled) { transform: translateY(-1px); }
+.scriptSave:disabled { background: #e3e3dc; color: #8f9189; }
+@media (prefers-reduced-motion: reduce) {
+  .scriptPanel * { transition: none !important; }
+}
+</style>
+
+<style scoped>
+/* 分镜脚本面板 v2：剧本纸面（参考 Boords，Julian 2026-12-27 验收）。 */
+.scriptPaper {
+  border: 1px solid rgba(36, 36, 35, 0.1);
+  border-radius: 18px;
+  background: #faf8f2;
+  box-shadow: 0 14px 36px rgba(60, 50, 20, 0.08);
+  padding: 20px 18px 8px;
+}
+.scriptDocHead {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 0 2px 14px;
+  border-bottom: 1px solid rgba(36, 36, 35, 0.1);
+}
+.scriptDocHead h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+.scriptDocHead span {
+  margin-left: auto; font-size: 13px; color: #8a8d86;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.scriptShot { display: flex; gap: 14px; padding: 18px 2px; }
+.scriptShot + .scriptShot { border-top: 1px solid rgba(36, 36, 35, 0.06); }
+.scriptRail {
+  flex: none; width: 34px; padding-top: 4px; text-align: right;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px; font-weight: 700;
+}
+.scriptSec {
+  display: flex; align-items: baseline; justify-content: flex-end; gap: 1px;
+  margin-top: 4px; font-weight: 400; font-size: 11px; color: #8a8d86;
+}
+.scriptSec input {
+  width: 34px; padding: 0; border: 0; outline: none; background: transparent;
+  font: inherit; color: inherit; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.scriptSec input:focus { color: var(--ds-ink, #242423); }
+.scriptShotBody { flex: 1; min-width: 0; border-left: 2px solid var(--ds-ink, #242423); padding-left: 16px; }
+.scriptLine {
+  display: block; margin: 0 -8px; padding: 3px 8px; border-radius: 8px;
+  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptLine:hover { background: rgba(255, 255, 255, 0.8); }
+.scriptLine:focus-within { background: #fff; box-shadow: 0 0 0 2px rgba(49, 91, 219, 0.25); }
+.scriptLine textarea {
+  width: 100%; padding: 0; border: 0; outline: none; resize: none; background: transparent;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
+  font-size: 15px; line-height: 1.75; field-sizing: content;
+}
+.scriptF-title textarea { color: #c2606a; font-weight: 700; }
+.scriptF-voice textarea { color: #c07a2e; }
+.scriptF-desc textarea { color: #3a7ca5; }
+.scriptF-sound textarea { color: #c07a2e; }
+.scriptF-dialogue textarea { color: var(--ds-ink, #242423); }
+.scriptF-sub textarea { color: #7a9bb8; }
+.scriptChip {
+  display: inline-flex; align-items: center;
+  min-height: 28px; margin: 3px 6px 3px 0; padding: 0 12px;
+  border-radius: 999px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
+  font-size: 13px;
+  transition: filter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptChip:hover { filter: brightness(0.96); }
+.scriptChip input {
+  min-width: 2em; padding: 0; border: 0; outline: none; background: transparent;
+  font: inherit; color: inherit; field-sizing: content;
+}
+.scriptChip-size { background: #e3efe0; color: #3d6b34; }
+.scriptChip-camera { background: #e8e8e4; color: #55584f; }
+.scriptChip-cast { background: #f6e3d3; color: #9a5a2e; }
+.scriptDirtyDot {
+  flex: none; width: 7px; height: 7px; margin-left: 8px;
+  border-radius: 50%; background: var(--ds-accent, #315bdb);
+}
+.scriptGhost {
+  display: block; width: 100%; padding: 3px 0;
+  border: 0; background: transparent; text-align: left;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
+  font-size: 15px; line-height: 1.75; opacity: 0.42;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptGhost:hover { opacity: 0.85; }
+.scriptG-voice, .scriptG-sound { color: #c07a2e; }
+.scriptG-dialogue { color: var(--ds-ink, #242423); }
+.scriptG-sub { color: #7a9bb8; }
+.scriptG-cast { color: #9a5a2e; }
+.scriptG-size { color: #3d6b34; }
+.scriptG-camera { color: #55584f; }
+.scriptG-title { color: #c2606a; }
+.scriptG-desc { color: #3a7ca5; }
+.scriptPaperFoot { display: flex; gap: 12px; margin-top: 14px; }
+.scriptBtn {
+  flex: 1; min-height: 52px; border-radius: 14px;
+  font-size: 16px; font-weight: 700;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.scriptBtnClose { border: 0; background: #efeee9; color: var(--ds-ink, #242423); }
+.scriptBtnClose:hover { background: #e6e5de; }
+.scriptBtnSave { border: 0; background: #f0d9ae; color: #8a6d3b; }
+.scriptBtnSave:not(:disabled) { background: #e8b34b; color: #4a3405; }
+.scriptBtnSave:not(:disabled):hover { transform: translateY(-1px); }
+.scriptPaperStatus {
+  margin: 10px 2px 0; min-height: 18px;
+  font-size: 13px; color: #8a8d86; text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scriptPaperWrap * { transition: none !important; }
+}
+</style>
+
+<style scoped>
+/* 团队版旧版本只读预览黄条（原型 v2）。 */
+.preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fdf3e0;
+  border: 1px solid rgba(146, 87, 21, 0.35);
+  color: #925715;
+  font-size: 13px;
+  font-weight: 600;
+}
+.preview-bar .grow { flex: 1; }
+.preview-bar button {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #161617;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
 }
 </style>

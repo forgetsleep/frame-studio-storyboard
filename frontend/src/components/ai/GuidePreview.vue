@@ -9,6 +9,7 @@ const props = defineProps<{
   pictures: string[];
   style: string;
   character: string;
+  portrait?: string;
   topic: string;
 }>();
 const emit = defineEmits<{ picture: [number, string]; busy: [boolean] }>();
@@ -193,13 +194,17 @@ async function paint(firstOnly: boolean) {
       notice.value = "未配置绘图服务，仍可使用构图示意。";
       return;
     }
+    if(props.portrait && service.name !== "本机 SDXL"){
+      notice.value="角色参考图仅用于本机绘图，请启动本机 SDXL。";
+      return;
+    }
     const missing = props.rows
       .map((_, i) => i)
       .filter((i) => !props.rows[i].imageHistory.length);
     const todo = firstOnly ? missing.slice(0, 1) : missing;
     if (!todo.length) return;
     if (
-      !window.confirm(
+      service.name !== "本机 SDXL" && !window.confirm(
         "将向 " +
           service.name +
           " 发送 " +
@@ -214,6 +219,8 @@ async function paint(firstOnly: boolean) {
       notice.value = "";
       return;
     }
+    const local = service.name === "本机 SDXL";
+    let anchor = props.rows[0].imageHistory.length ? props.pictures[0] : "";
     for (const i of todo) {
       if (control.signal.aborted) return;
       const r = props.rows[i];
@@ -222,7 +229,10 @@ async function paint(firstOnly: boolean) {
       const result = await request(
         "images/generate",
         {
-          prompt: [
+          continuity: local ? [props.character,props.style].filter(Boolean).join("，") : undefined,
+          framing: local ? r.size : undefined,
+          angle: local ? r.angle : undefined,
+          prompt: local ? [...new Set([r.desc,r.prompt,r.camera].filter(Boolean))].join("，") : [
             props.topic,
             props.style,
             props.character,
@@ -234,7 +244,7 @@ async function paint(firstOnly: boolean) {
           ].join("，"),
           count: 1,
           ratio: "16:9",
-          references: service.references && i > 0 ? [props.pictures[0]] : [],
+          references: local && props.portrait ? [props.portrait] : (local || service.references) && i > 0 && anchor ? [anchor] : [],
         },
         service.name,
         control.signal,
@@ -247,6 +257,7 @@ async function paint(firstOnly: boolean) {
       );
       await load(result).decode();
       if (control.signal.aborted) return;
+      if (i === 0) anchor = result;
       emit("picture", i, result);
       r.imageHistory.push({
         source: service.name,
@@ -348,7 +359,7 @@ async function paint(firstOnly: boolean) {
         notice ||
         (rows.every((r) => r.imageHistory.length)
           ? "全部画面已生成。"
-          : "云端绘图可能收费。也可直接使用构图示意。")
+          : portrait ? "已选择角色参考，整组沿用同一张图。" : "建议先试画首镜，本机绘图将参考首镜的人物与画风。")
       }}</small>
     </div>
   </div>

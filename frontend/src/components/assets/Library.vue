@@ -67,6 +67,56 @@ const visible = computed(() =>
           : c[b].created - c[a].created,
     ),
 );
+const groups = computed(() => {
+  const groups = new Map<string, string[]>();
+  for (const key of visible.value) {
+    const asset = c[key];
+    const historical =
+      !asset.origin &&
+      d.docs.find((doc) =>
+        doc.shots.some(
+          (shot) =>
+            shot.images.includes(key) &&
+            (d.scenes[key] || /生成画面|构图示意|画布/.test(asset.name)),
+        ),
+      );
+    const id =
+      asset.groupOverride ||
+      asset.origin?.projectId ||
+      (historical && historical.parent) ||
+      "uploads";
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(key);
+  }
+  return [...groups].map(([id, keys]) => ({
+    id,
+    keys,
+    name:
+      id === "uploads"
+        ? "用户上传"
+        : d.projects.find((p) => p.id === id)?.name || "历史项目",
+  }));
+});
+function sourceLabel(key: string) {
+  const source = c[key].origin;
+  if (!source) {
+    const doc = d.docs.find((doc) =>
+      doc.shots.some((shot) => shot.images.includes(key)),
+    );
+    const index =
+      doc?.shots.findIndex((shot) => shot.images.includes(key)) ?? -1;
+    return doc && index >= 0 ? doc.name + " · 镜头 " + (index + 1) : "";
+  }
+  const doc = d.docs.find((doc) => doc.id === source.documentId);
+  const index = doc?.shots.findIndex((shot) => shot.id === source.shotId) ?? -1;
+  return [
+    doc?.name,
+    index < 0 ? "原镜头" : "镜头 " + (index + 1),
+    source.shotLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 const details = computed(() =>
   item.value.kind === "角色"
     ? ["外观", "服装", "性格"]
@@ -236,36 +286,42 @@ function addFolder() {
         picker ? "，点击图片使用或拖到镜头" : ""
       }}</small
     >
-    <div class="cards" :class="{ listing: list }">
-      <article
-        v-for="k in visible"
-        :key="k"
-        :draggable="!c[k].trash && c[k].type.startsWith('image')"
-        @dragstart="$event.dataTransfer?.setData('application/x-frame', k)"
-      >
-        <button class="preview" @click="pick(k)">
-          <img
-            v-if="c[k].type.startsWith('image')"
-            :src="k.startsWith('asset:') ? content(k, true) : src(k)"
-            loading="lazy"
-            draggable="false"
-          /><span v-else>{{ c[k].kind }}</span>
-        </button>
-        <div class="row">
-          <input type="checkbox" v-model="selected" :value="k" /><button
-            class="grow"
-            @click="active = k"
-            :title="c[k].name"
-          >
-            {{ c[k].name }}
+    <section v-for="group in groups" :key="group.id">
+      <h3>
+        {{ group.name }} <small>{{ group.keys.length }}</small>
+      </h3>
+      <div class="cards" :class="{ listing: list }">
+        <article
+          v-for="k in group.keys"
+          :key="k"
+          :draggable="!c[k].trash && c[k].type.startsWith('image')"
+          @dragstart="$event.dataTransfer?.setData('application/x-frame', k)"
+        >
+          <button class="preview" @click="pick(k)">
+            <img
+              v-if="c[k].type.startsWith('image')"
+              :src="k.startsWith('asset:') ? content(k, true) : src(k)"
+              loading="lazy"
+              draggable="false"
+            /><span v-else>{{ c[k].kind }}</span>
           </button>
-          <button title="收藏" @click="c[k].favorite = !c[k].favorite">
-            <Star :fill="c[k].favorite ? '#efba58' : 'none'" />
-          </button>
-          <button title="素材信息" @click="active = k"><Info /></button>
-        </div>
-      </article>
-    </div>
+          <div class="row">
+            <input type="checkbox" v-model="selected" :value="k" /><button
+              class="grow"
+              @click="active = k"
+              :title="c[k].name"
+            >
+              {{ c[k].name }}
+            </button>
+            <button title="收藏" @click="c[k].favorite = !c[k].favorite">
+              <Star :fill="c[k].favorite ? '#efba58' : 'none'" />
+            </button>
+            <button title="素材信息" @click="active = k"><Info /></button>
+          </div>
+          <small v-if="sourceLabel(k)">{{ sourceLabel(k) }}</small>
+        </article>
+      </div>
+    </section>
     <p class="empty" v-if="!visible.length">
       暂无匹配素材，可上传图片、音频或视频。
     </p>
@@ -297,8 +353,16 @@ function addFolder() {
           >
           <div class="row">
             <input aria-label="重命名" v-model="item.name" /><select
-              v-model="item.kind"
+              aria-label="素材分组"
+              v-model="item.groupOverride"
             >
+              <option :value="undefined">自动按来源分组</option>
+              <option value="uploads">用户上传</option>
+              <option v-for="p in d.projects" :value="p.id">
+                {{ p.name }}
+              </option>
+            </select>
+            <select v-model="item.kind">
               <option v-for="t in categories">{{ t }}</option>
             </select>
           </div>

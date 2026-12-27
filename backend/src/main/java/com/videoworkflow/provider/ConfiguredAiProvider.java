@@ -51,6 +51,9 @@ public class ConfiguredAiProvider implements AiProvider {
     return model;
   }
   @Override public String generate(String system, String input) throws Exception {
+    return structured(system, input, null);
+  }
+  @Override public String structured(String system, String input, Object schema) throws Exception {
     boolean local = provider.equals("ollama");
     if (!local && !provider.equals("openai-compatible"))
       throw new ProviderFailure("AI未配置；可继续手动创建方案", false);
@@ -73,7 +76,12 @@ public class ConfiguredAiProvider implements AiProvider {
     body.put("messages", List.of(Map.of("role","system","content", system), Map.of("role","user","content", input)));
     if (local) {
       body.put("stream", false);
-      body.put("format","json");
+      body.put("format",schema == null ? "json" : schema);
+      if (schema != null) body.put("think",false);
+      if (schema != null) body.put("options", Map.of("num_ctx",8192,"temperature",0.4));
+    }
+    if (!local && schema != null) {
+      body.put("response_format",Map.of("type","json_object"));
     }
     var builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(timeout)).header("Content-Type","application/json");
     if (!local)builder.header("Authorization","Bearer "+key);

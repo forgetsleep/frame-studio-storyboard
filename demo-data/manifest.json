@@ -1,0 +1,57 @@
+[
+  {
+    "slug": "seaside-trip",
+    "name": "一个人的海边旅行",
+    "shots": 12,
+    "seconds": 60,
+    "platform": "抖音",
+    "status": "审阅中",
+    "roles": "编剧：小满；导演/负责人：Julian；剪辑：阿哲；审阅：林老师",
+    "comments": 3,
+    "file": "seaside-trip.frame.zip"
+  },
+  {
+    "slug": "coffee-born",
+    "name": "一杯咖啡的诞生",
+    "shots": 15,
+    "seconds": 75,
+    "platform": "小红书",
+    "status": "制作中",
+    "roles": "编剧：阿May；摄影：大刘；剪辑：小满；审阅：Julian",
+    "comments": 2,
+    "file": "coffee-born.frame.zip"
+  },
+  {
+    "slug": "why-sky-blue",
+    "name": "为什么天空是蓝色的",
+    "shots": 10,
+    "seconds": 60,
+    "platform": "哔哩哔哩",
+    "status": "制作中",
+    "roles": "编剧：林老师；动画：小满；配音：阿哲；审阅：Julian",
+    "comments": 2,
+    "file": "why-sky-blue.frame.zip"
+  },
+  {
+    "slug": "last-metro",
+    "name": "城市里的最后一班地铁",
+    "shots": 24,
+    "seconds": 122,
+    "platform": "视频号",
+    "status": "要求修改",
+    "roles": "编剧：大刘；导演：Julian；剪辑：阿May；审阅：小满",
+    "comments": 3,
+    "file": "last-metro.frame.zip"
+  },
+  {
+    "slug": "university-life",
+    "name": "我的大学生活",
+    "shots": 30,
+    "seconds": 94,
+    "platform": "抖音",
+    "status": "已完成",
+    "roles": "编剧：小满；摄影：阿哲；剪辑：大刘；审阅：林老师",
+    "comments": 2,
+    "file": "university-life.frame.zip"
+  }
+]

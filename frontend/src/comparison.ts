@@ -80,6 +80,12 @@ export function compare(a: Doc, b: Doc): Difference[] {
         left: image(x) ? "原画面" : "",
         right: image(y) ? "新画面" : "",
       });
+    if (JSON.stringify(x?.narration) !== JSON.stringify(y?.narration)) {
+      const recording = (s?: Shot) => s?.narration
+        ? s.narration.duration.toFixed(2) + " 秒 · " + new Date(s.narration.recordedAt).toLocaleString()
+        : "未录音";
+      values.push({label:"旁白录音",left:recording(x),right:recording(y)});
+    }
     const assets = (s?: Shot) =>
       s?.attachments?.map((i) => i.role + " · " + i.key).join("、");
     values.push(...pair("关联素材", assets(x), assets(y)));

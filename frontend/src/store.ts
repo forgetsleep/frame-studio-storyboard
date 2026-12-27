@@ -1,5 +1,5 @@
 import { demo } from "./api/client";
-import { workspace, bindWorkspace, schedule, pending } from "./api/workspace";
+import { workspace, bindWorkspace, schedule, pending, flush, consumeSuppressSave } from "./api/workspace";
 import { metadata, put, notify } from "./storage/media";
 import { defineStore } from "pinia";
 import { reactive, ref, watch } from "vue";
@@ -64,6 +64,8 @@ export const useStudio = defineStore("studio", () => {
   watch(
     d,
     () => {
+      // 补空镜等仅本地占位变更不触发保存；已有未保存修改时仍正常保存。
+      if (consumeSuppressSave() && !pending.value) return;
       if (!demo) return schedule(d);
       try {
         localStorage.setItem("huijing2", JSON.stringify(d));
@@ -82,14 +84,38 @@ export const useStudio = defineStore("studio", () => {
       JSON.stringify({ ...d, docs: [...added, ...docs] }),
     );
   }
-  function log(t: string) {
-    d.logs.unshift(t + " · " + new Date().toLocaleString());
+  // 立即保存并等待结果，供 ⌘S 与时间轴内重试使用；成功或失败都有明确反馈。
+  async function saveNow() {
+    if (demo) {
+      try {
+        localStorage.setItem("huijing2", JSON.stringify(d));
+        error.value = "";
+        notify("当前稿已保存");
+      } catch {
+        error.value = "本地空间不足，修改未保存";
+        notify("本地空间不足，修改未保存");
+        throw Error("本地空间不足，修改未保存");
+      }
+      return;
+    }
+    try {
+      await flush(d);
+      notify("当前稿已保存");
+    } catch (e) {
+      notify("保存失败：" + (e as Error).message);
+      throw e;
+    }
+  }
+  function log(title: string, path?: string) {
+    d.logs.unshift(JSON.stringify({title, path, sent:Date.now()}));
   }
   function touch(doc: Doc, event = "") {
     doc.time = Date.now();
     const p = d.projects.find((p) => p.id === doc.parent);
     if (p) p.time = doc.time;
-    if (event) log(event + " · " + doc.name);
+    // 同步标记未保存：深监听是异步的，编辑后同 tick 关页也应有离开警告。
+    if (!demo) pending.value = true;
+    if (event) log(event + " · " + doc.name, (doc.type==="脚本"?"/script/":"/board/")+doc.id);
   }
   function register(key: string, name: string, blob?: Blob) {
     d.catalog[key] ??= metadata(name, blob?.type, blob?.size);
@@ -105,5 +131,5 @@ export const useStudio = defineStore("studio", () => {
       return "";
     }
   }
-  return { d, error, log, touch, upload, register, persistRevision };
+  return { d, error, log, touch, upload, register, persistRevision, saveNow };
 });

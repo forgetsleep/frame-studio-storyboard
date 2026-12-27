@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { watch, ref, onUnmounted } from "vue";
+import { watch, ref, onUnmounted, computed } from "vue";
 import { Music, Mic, Trash2 } from "lucide-vue-next";
 import { useStudio } from "../../store";
 import { type Doc, type Track, id } from "../../service";
+import { team } from "../../api/spaces";
+import { playbackTracks } from "../../services/narration";
 import { content } from "../../api/assets";
 import { read, notify } from "../../storage/media";
 const { doc, current, playing, total, locked } = defineProps<{
@@ -17,11 +19,12 @@ const store = useStudio(),
   busy = ref(false),
   open = ref("");
 const players = new Map<string, HTMLAudioElement>();
+const tracks = computed(()=>playbackTracks(doc));
 let disposed = false;
 async function attach(t: Track) {
   try {
     const blob = t.key.startsWith("asset:") ? null : await read(t.key);
-    if (disposed || !doc.tracks.some((a) => a.id === t.id)) return;
+    if (disposed || !tracks.value.some((a) => a.id === t.id)) return;
     const audio = new Audio();
     audio.preload = "metadata";
     audio.onerror = () => notify("音频读取失败，请检查登录或素材文件");
@@ -83,7 +86,7 @@ async function add(e: Event, kind: string) {
 }
 // 播放头是唯一时钟。跳转、循环和恢复播放时对齐媒体时间。
 function sync() {
-  for (const t of doc.tracks || []) {
+  for (const t of tracks.value) {
     const audio = players.get(t.id);
     if (!audio) continue;
     const offset = current - t.start,
@@ -116,16 +119,16 @@ function sync() {
 }
 watch(() => [current, playing], sync);
 watch(
-  () => doc.tracks,
+  () => tracks.value,
   () => {
     for (const id of players.keys())
-      if (!doc.tracks.some((t) => t.id === id)) release(id);
-    for (const t of doc.tracks) if (!players.has(t.id)) void attach(t);
+      if (!tracks.value.some((t) => t.id === id)) release(id);
+    for (const t of tracks.value) if (!players.has(t.id)) void attach(t);
     sync();
   },
   { deep: true },
 );
-for (const track of doc.tracks || []) attach(track);
+for (const track of tracks.value) attach(track);
 function release(id: string) {
   const a = players.get(id);
   if (a) {
@@ -171,13 +174,78 @@ function set(t: Track, k: keyof typeof params, e: Event) {
   el.value = String(t[k]);
   store.touch(doc);
 }
+const draft = ref<Pick<Track, "id" | "start" | "trim" | "end">>();
+const visible = (t: Track) => (draft.value?.id === t.id ? draft.value : t);
+let suppress = "";
+function dragClip(e: PointerEvent, t: Track) {
+  if (locked || !e.isPrimary || e.button !== 0) return;
+  suppress = "";
+  const button = e.currentTarget as HTMLElement;
+  const edge = (e.target as HTMLElement).dataset.edge;
+  const width = button.parentElement!.clientWidth;
+  const { start, trim, end, id } = t;
+  const clamp = (n: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, n));
+  const cuts = [0, current, total];
+  for (const shot of doc.shots)
+    cuts.push((cuts.length === 3 ? 0 : cuts[cuts.length - 1]) + shot.sec);
+  button.setPointerCapture(e.pointerId);
+  button.onpointermove = (ev) => {
+    if (!draft.value && Math.abs(ev.clientX - e.clientX) < 3) return;
+    if (!draft.value) emit("pause");
+    const origin = edge === "end" ? start + end - trim : start;
+    const pos = origin + ((ev.clientX - e.clientX) * total) / width;
+    const near = cuts.reduce((a, b) =>
+      Math.abs(pos - a) < Math.abs(pos - b) ? a : b,
+    );
+    const delta =
+      (ev.altKey || (Math.abs(pos - near) * width) / total > 6 ? pos : near) -
+      origin;
+    const change = { start, trim, end, id };
+    if (edge === "trim") {
+      const amount = clamp(
+        delta,
+        -Math.min(trim, start),
+        Math.min(end - trim - 0.01, total - start - 0.01),
+      );
+      change.start += amount;
+      change.trim += amount;
+    } else if (edge === "end")
+      change.end = clamp(end + delta, trim + 0.01, t.duration);
+    else change.start = clamp(start + delta, 0, Math.max(0, total - 0.05));
+    draft.value = change;
+  };
+  const clear = () => {
+    draft.value = undefined;
+    button.onpointermove =
+      button.onpointerup =
+      button.onlostpointercapture =
+      button.onpointercancel =
+        null;
+  };
+  button.onpointerup = () => {
+    if (draft.value && !locked) {
+      suppress = id;
+      Object.assign(t, draft.value);
+      store.touch(doc, "调整音轨");
+      sync();
+    }
+    clear();
+  };
+  button.onlostpointercapture = button.onpointercancel = clear;
+}
+function toggleTrack(t: Track, e: MouseEvent) {
+  if (suppress !== t.id || !e.detail)
+    open.value = open.value === t.id ? "" : t.id;
+  suppress = "";
+}
 defineExpose({ add });
 </script>
 <template>
   <section class="mixer">
     <div class="row" v-if="!locked">
-      <label v-for="(kind, i) in ['背景音乐', '配音']" class="upload row soft"
-        ><Mic v-if="i" /><Music v-else />{{ kind
+      <label v-for="kind in (team ? ['背景音乐','配音'] : ['背景音乐'])" class="upload row soft"
+        ><Mic v-if="kind === '配音'" /><Music v-else />{{ kind
         }}<input
           type="file"
           :disabled="busy"
@@ -185,28 +253,33 @@ defineExpose({ add });
           @change="add($event, kind)"
       /></label>
       <small>{{
-        busy ? "解析波形…" : "上传配音后，点「旁白与字幕」对齐"
+        busy ? "解析波形…" : "拖动波形移动，拖两端裁剪 · 按住 ⌥ 取消吸附"
       }}</small>
     </div>
     <div v-for="(t, index) in doc.tracks" :key="t.id">
       <div class="laneAudio">
+        <output v-if="draft?.id === t.id"
+          >{{ draft.start.toFixed(2) }} s —
+          {{ (draft.start + draft.end - draft.trim).toFixed(2) }} s</output
+        >
         <button
           class="wave"
           :title="t.name"
+          @pointerdown="dragClip($event, t)"
           :class="{ voice: t.kind === '配音' }"
           :style="{
-            marginLeft: (t.start / total) * 100 + '%',
-            width: ((t.end - t.trim) / total) * 100 + '%',
+            marginLeft: (visible(t).start / total) * 100 + '%',
+            width: ((visible(t).end - visible(t).trim) / total) * 100 + '%',
             opacity: t.mute ? 0.4 : 1,
           }"
-          @click="open = open === t.id ? '' : t.id"
+          @click="toggleTrack(t, $event)"
         >
           <svg
             :viewBox="
               [
-                (t.trim / t.duration) * 320,
+                (visible(t).trim / t.duration) * 320,
                 0,
-                ((t.end - t.trim) / t.duration) * 320,
+                ((visible(t).end - visible(t).trim) / t.duration) * 320,
                 100,
               ].join(' ')
             "
@@ -217,7 +290,9 @@ defineExpose({ add });
               :d="'M' + i + ' ' + (50 - v / 2) + 'v' + Math.max(v, 1)"
               stroke="currentColor"
             /></svg
-          ><span>{{ t.kind }} · {{ t.name }}</span></button
+          ><span>{{ t.kind === "配音" ? "旁白" : t.kind }} · {{ t.name }}</span>
+          <b v-if="!locked" data-edge="trim" title="裁剪开头" />
+          <b v-if="!locked" data-edge="end" title="裁剪结尾" /></button
         ><i :style="{ left: (current / total) * 100 + '%' }" />
       </div>
       <div v-if="open === t.id && !locked" class="row wrap params">
@@ -263,7 +338,41 @@ defineExpose({ add });
   overflow: hidden;
   margin-top: 4px;
 }
+.wave b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  background: #23344b45;
+  cursor: ew-resize;
+  border-inline: 3px solid transparent;
+  background-clip: content-box;
+}
+.wave b:hover {
+  background: #313a4c;
+}
+.wave b[data-edge="trim"] {
+  left: 0;
+}
+.wave b[data-edge="end"] {
+  right: 0;
+}
+.laneAudio output {
+  position: absolute;
+  z-index: 2;
+  top: 5px;
+  left: 10px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #222;
+  color: white;
+  pointer-events: none;
+  font-size: 12px;
+}
 .wave {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
   position: relative;
   background: #dcebea;
   color: #3b827e;

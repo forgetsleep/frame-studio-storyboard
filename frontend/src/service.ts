@@ -21,6 +21,10 @@ export type Feedback = {
   text: string;
   done: boolean;
   offset: number | null;
+  /** 发表时的文档版本；缺失视为 v1（旧评论）。 */
+  version?: number;
+  /** 解决时所在的文档版本；重新打开时清除。 */
+  resolvedInVersion?: number;
 };
 export function stamp(t: number) {
   const cs = Math.max(0, Math.round(t * 100));
@@ -40,6 +44,7 @@ export const blank = () => ({
   desc: "",
   size: "",
   cast: "",
+  roleProfile: undefined as undefined | { name: string; appearance: string; style: string },
   sound: "",
   sub: "",
   sec: 3,
@@ -59,6 +64,8 @@ export const blank = () => ({
   locked: false,
   prompt: "",
   mentions: {} as Record<string, string>,
+  narration: undefined as undefined | { key: string; duration: number; text: string; recordedAt: number },
+  status: "" as string,
   angle: "平视",
   negative: "",
   edit: "",
@@ -78,8 +85,12 @@ export const project = (name: string, parent = "") => ({
   parent,
   brief: "",
   archived: false,
-  favorite: false,
+  favorite: false, // 仅 demo 本地星标；正式模式星标按账号存后端（api/stars.ts）
   coverAssetId: "",
+  platform: undefined as string | undefined,
+  seconds: undefined as number | undefined,
+  deadline: undefined as string | undefined,
+  coverPreset: undefined as number | undefined,
   time: Date.now(),
 });
 export type Track = {
@@ -111,12 +122,20 @@ export const documentOf = (
   status: statuses[0],
   time: Date.now(),
   comments: [] as (string | Feedback)[],
+  assignment: undefined as undefined | {owner:string; reviewer:string; due:string},
   version: 1,
+  // 个人版：当前稿的名字（新建时填的名字给新稿）；basedOn 为回退来源版本。
+  versionName: "",
+  basedOn: undefined as undefined | number,
   timeline: { loop: false, captions: true, magnify: 1 },
   tracks: [] as Track[],
   body: "",
   dual: false,
   visual: "",
+  // 分镜由脚本拆出时记录来源与拆分时脚本指纹，用于提示脚本已变更、镜头可能受影响。
+  sourceScriptId: "",
+  sourceScriptHash: "",
+  sourceShotHash: "",
   order: Object.keys(fields) as (keyof typeof fields)[],
   hidden: ["dialogue", "camera"] as string[],
   selected: shots[0]?.id || "",

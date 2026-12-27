@@ -114,6 +114,7 @@ public class DiscussionService {
     var n=json.createObjectNode().put("id",c.id).put("shotId",c.shotId).put("authorId",c.authorId)
         .put("name",c.name).put("job",c.job).put("text",c.message).put("parent",c.parent)
         .put("done",c.done).put("team",c.team).put("createdAt",c.sent).put("offset",c.cue);
+    if(c.version!=null)n.put("version",c.version);
     if(c.attachment!=null)n.put("attachment",c.attachment);
     return n;
   }
@@ -161,7 +162,8 @@ public class DiscussionService {
   public ObjectNode feed(String space,String doc) {
     var a=access(space,doc);
     var result=json.createObjectNode().put("owner",a.owner()).put("internal",a.team()).put("job",a.job)
-        .put("documentId",doc).put("revision",a.space.revision);
+        .put("documentId",doc).put("revision",a.space.revision)
+        .put("version",parse(a.doc.content).path("version").asInt(1));
     var list=result.putArray("comments");
     var ids=new HashSet<String>();
     var jobs = new HashMap<String,String>();
@@ -239,6 +241,8 @@ public class DiscussionService {
     if("post".equals(cmd.action)){
       c.boardKey=a.key();
       c.shotId=Objects.requireNonNullElse(cmd.shotId,"");
+      // 评论打上发表时的文档版本：新旧版本意见不再混淆；排序后仍按镜头 id 关联。
+      c.version=parse(a.doc.content).path("version").asInt(1);
       check(c.shotId.isEmpty()||a.shots.containsKey(c.shotId));
       c.authorId=a.actor.id;
       c.name=a.actor.displayName;
