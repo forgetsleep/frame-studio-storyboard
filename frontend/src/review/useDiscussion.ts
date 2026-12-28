@@ -110,6 +110,8 @@ export function provideDiscussion(
       error.value = local ? "" : "请登录正式工作空间使用审阅";
       return;
     }
+    // New documents reach the server in the pending workspace save.
+    if (!sharedSpace && !feed.value && pending.value) return;
     const turn = ++request;
     loading = true;
     try {

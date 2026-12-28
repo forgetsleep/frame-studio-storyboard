@@ -61,7 +61,7 @@ public class DiscussionService {
     var space=spaces.lockSpace(spaceId);
     if(space==null) throw new ResponseStatusException(NOT_FOUND);
     var doc=items.load(FrameDocument.class,space).get(docId);
-    if(doc==null || !"分镜".equals(doc.kind)) throw new ResponseStatusException(NOT_FOUND);
+    if(doc==null || !("分镜".equals(doc.kind)||"脚本".equals(doc.kind))) throw new ResponseStatusException(NOT_FOUND);
     var members=grants.findByBoardKeyOrderByCreatedAt(doc.id);
     var internal = access.member(space, actor.id);
     String job = space.proprietor().id.equals(actor.id) ? OWNER :

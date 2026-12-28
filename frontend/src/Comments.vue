@@ -48,7 +48,9 @@ const groups = computed(() => {
         ? "镜头 " +
           (doc.shots.indexOf(s) + 1) +
           (s.title ? " · " + s.title : "")
-        : "整个分镜的评论",
+        : doc.type === "脚本"
+          ? "整个脚本的评论"
+          : "整个分镜的评论",
       items: notes.value.filter(
         (c) =>
           c.shotId === (s?.id || "") &&
@@ -260,6 +262,7 @@ async function download() {
       ref="composer"
       :target="shot?.id || ''"
       :number="number"
+      :kind="doc.type === '脚本' ? '脚本' : '分镜'"
       :offset="offset"
       @pause="emit('pause')"
       @sent="reveal"

@@ -102,7 +102,7 @@ function playNote(id: string, seconds: number) {
 import Grid from "./components/storyboard/Grid.vue";
 const img = (s: Shot) => s.images[s.rev];
 const panel = ref(-1),
-  table = ref(false),
+  table = ref(route.query.view === 'table'),
   cols = ref(4),
   mode = ref(route.query.play ? "动态分镜" : ""),
   review = ref(route.query.review === "1"),
@@ -139,9 +139,12 @@ function resetEditing() {
 }
 const redo = ref<string[]>([]),
   help = ref<HTMLDialogElement>();
+function snapshot() {
+  return JSON.stringify({ shots: a.shots, columns: a.columns, hidden: a.hidden });
+}
 function save() {
   redo.value = [];
-  undo.value.push(JSON.stringify(a.shots));
+  undo.value.push(snapshot());
   if (undo.value.length > 35) undo.value.shift();
 }
 function restore(forward = false) {
@@ -149,9 +152,12 @@ function restore(forward = false) {
     other = forward ? undo : redo;
   editing.value = "";
   if (!locked.value && stack.value.length) {
-    other.value.push(JSON.stringify(a.shots));
+    other.value.push(snapshot());
     const existing = new Map(a.shots.map((s) => [s.id, s]));
-    const previous: Shot[] = JSON.parse(stack.value.pop()!);
+    const state: Pick<Doc,"shots"|"columns"|"hidden"> = JSON.parse(stack.value.pop()!);
+    a.hidden = state.hidden;
+    a.columns = state.columns;
+    const previous = state.shots;
     for (const s of previous) {
       const now = existing.get(s.id);
       if (now) s.comments = now.comments;
@@ -223,7 +229,13 @@ function focus(s: Shot) {
   inspector.value = true;
   more.value = "";
 }
-function image(url: string, target = shot.value) {
+function replacePicture(key:string,target:Shot,sketch:boolean){
+ if(shot.value!==target||!editor.value?.check())return;
+ if(sketch)store.d.catalog[key].details["画面来源"]="构图示意";
+ image(key,target,sketch);
+ revisionKey.value++;
+}
+function image(url: string, target = shot.value,sketch=false) {
   if (target.locked || locked.value || !a.shots.includes(target))
     return notify("当前画面已锁定");
   save();
@@ -235,7 +247,7 @@ function image(url: string, target = shot.value) {
       at: Date.now(),
       prompt: target.prompt,
       reference: target.reference,
-      source: store.d.scenes[url]
+      source: sketch?"构图示意":store.d.scenes[url]
         ? "画布"
         : item?.kind === "AI生成素材"
           ? "AI生成"
@@ -305,6 +317,12 @@ function jump(i: number) {
     current.value = start(i);
   }
 }
+function locateIssue(id:string) {
+  const i = a.shots.findIndex(s=>s.id===id);
+  if (i<0) return;
+  jump(i);
+  nextTick(()=>document.querySelectorAll(".board .frame")[i]?.scrollIntoView({block:"center",inline:"nearest"}));
+}
 function close() {
   if (editor.value && !editor.value.check()) return;
   mode.value = "";
@@ -363,6 +381,13 @@ function apply() {
   panel.value = -1;
 }
 import Fields from "./components/Fields.vue";
+import TableFields from "./components/storyboard/TableFields.vue";
+import Directions from "./components/Directions.vue";
+import Cinema from "./components/Cinema.vue";
+import Director from "./components/Director.vue";
+import QualityCheck from "./components/QualityCheck.vue";
+import ScriptSync from "./components/ScriptSync.vue";
+import ProjectAssets from "./components/assets/ProjectAssets.vue";
 import Movie from "./components/timeline/Movie.vue";
 import Timeline from "./components/timeline/Timeline.vue";
 import { usePlayback } from "./composables/usePlayback";
@@ -532,6 +557,11 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             <Table2 />镜头表
           </button>
         </div>
+        <TableFields v-if="!locked" :key="a.id" :doc="a" :chosen="chosen" @open="table=true" @save="save" />
+        <ScriptSync v-if="!locked" :key="a.id" :doc="a" @applied="resetEditing"/>
+        <ProjectAssets :project="project" :doc="a" :shot="shot" :readonly="locked" @save="save" @locate="locateIssue" @draw="focus"/>
+        <Director v-if="shot && !locked" :doc="a" :chosen="chosen" :current="shot" @save="save" @applied="table=true" />
+        <QualityCheck v-if="shot && !locked" :doc="a" :chosen="chosen" @save="save" @locate="locateIssue"/>
         <div class="row scale" v-if="!table">
           <button
             title="缩小画面"
@@ -554,6 +584,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             <Plus />
           </button>
         </div>
+        <Directions v-if="shot" :doc="a" :shot="shot" :readonly="locked || shot.locked" @before-change="save" />
+        <Cinema v-if="shot" :doc="a" :shot="shot" :readonly="locked || shot.locked" @save="save" />
         <button title="显示选项" :disabled="locked" @click="openView">
           <Eye />
         </button>
@@ -636,6 +668,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         分镜脚本编辑中 · 保存后同步到网格
       </div>
       <Grid
+        @save="save"
         @review="enterReview"
         :doc="a"
         :table="table"
@@ -927,13 +960,14 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           <Library picker @pick="editor?.add($event)" />
         </section>
         <Generate
+          :project="project"
           v-model:tab="toolTab"
           v-if="!elements && mode === '编辑器'"
           :key="shot.id"
           :shot="shot"
           :shots="shots"
           :ratio="editor?.ratio"
-          @use="editor?.add($event)"
+          @replace="replacePicture" @use="editor?.add($event)"
         />
         <template v-if="mode === '动态分镜'">
           <details class="previewText" open>

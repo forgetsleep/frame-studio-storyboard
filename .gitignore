@@ -21,3 +21,18 @@ backups/
 !.env.example
 .idea/
 .vscode/
+
+# Local settings and release artifacts
+*.properties.local
+*.p12
+*.jks
+*.bak*
+*.db
+*.tgz
+*.zip
+node_modules/
+target/
+coverage/
+playwright-report/
+test-results/
+*.local

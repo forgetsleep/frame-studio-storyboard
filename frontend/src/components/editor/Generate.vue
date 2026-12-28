@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, nextTick, onUnmounted } from "vue";
 import { Pencil, Camera, Palette, Plus } from "lucide-vue-next";
+import {sketch} from "../../services/guide";
 import CameraOrbit from "./CameraOrbit.vue";
 import type { Shot } from "../../service";
+import {assetText,drawingRefs,type Project} from "../../services/entities";
 import { useStudio } from "../../store";
 import { src, read, put, notify } from "../../storage/media";
 import { request, listProviders } from "../../services/ai";
 const {
+  project,
   shot: s,
   ratio,
   shots,
-} = defineProps<{ shot: Shot; ratio?: string; shots: Shot[] }>();
-const emit = defineEmits<{ use: [key: string] }>();
+} = defineProps<{ project: Project; shot: Shot; ratio?: string; shots: Shot[] }>();
+const emit = defineEmits<{ use: [key: string]; replace:[key:string,target:Shot,sketch:boolean] }>();
 const store = useStudio(),
   d = store.d,
   tab = defineModel<number>("tab", { default: 0 }),
@@ -19,6 +22,24 @@ const store = useStudio(),
   busy = ref(false),
   generated = ref<string[]>([]),
   supports = ref(false);
+const pictureInput=ref<HTMLInputElement>()
+async function framePicture(event?:Event){
+  const input=event?.target as HTMLInputElement|undefined
+  if(s.locked||busy.value)return
+  const upload=input?.files?.[0]
+  if(input&&!upload)return
+  busy.value=true
+  try{
+    const number=shots.findIndex(row=>row.id===s.id)
+    const file=upload??new File([await (await fetch(sketch(Math.max(0,number),s,s.style))).blob()],"构图示意-"+(number+1)+".png",{type:"image/png"})
+    if(!/^image\/(jpeg|webp|png)$/.test(file.type))throw Error("请选择 PNG、JPEG 或 WebP 图片")
+    const bitmap=await createImageBitmap(file)
+    bitmap.close()
+    const key=await store.upload(file)
+    if(key)emit("replace",key,s,!upload)
+  }catch(e){notify((e as Error).message)}
+  finally{busy.value=false;if(input)input.value=""}
+}
 const choices = computed(() => {
   const subject = s.desc || s.title || s.cast || "画面主体";
   return [
@@ -70,10 +91,13 @@ function chooseTab(i: number, e: MouseEvent) {
   if (window.innerWidth <= 800 || window.innerHeight <= 580)
     nextTick(() => row?.scrollIntoView({ block: "start" }));
 }
+import { inGroup } from "../../services/cinema";
+const cameraTips = Object.fromEntries(
+  inGroup("运镜").map(l => [l.name, l.steps.join("")]),
+);
 const groups = {
-  size: ["极远景", "远景", "全景", "中景", "近景", "特写", "大特写"],
-
-  camera: ["固定", "推镜", "拉镜", "摇镜", "移镜", "跟拍", "环绕"],
+  size: inGroup("景别").map(l => l.name),
+  camera: Object.keys(cameraTips),
 };
 const styles = [
   "铅笔分镜",
@@ -128,14 +152,9 @@ const linked = computed(() => {
   }
   return [...result];
 });
-const refs = computed(() => [
-  ...new Set(
-    [
-      s.reference,
-      ...linked.value.flatMap((k) => [k, ...d.catalog[k].refs]),
-    ].filter(Boolean),
-  ),
-]);
+const assets = computed(()=>assetText(project,s));
+const refs = computed(() => drawingRefs(project,s,[s.reference,...linked.value.flatMap(k=>[k,...d.catalog[k].refs])]));
+const sending=computed(()=>supports.value&&!available.value.some(m=>m.name===model.value&&m.references===false)?refs.value.slice(0,3):[]);
 const prompt = computed(() =>
   [
     s.prompt || s.desc || s.title,
@@ -145,6 +164,7 @@ const prompt = computed(() =>
     s.camera,
     s.style === "自定义风格" ? s.custom : s.style,
     ...linked.value.map((k) => Object.values(d.catalog[k].details).join("，")),
+    assets.value.length && "保持以下项目资产的外观和场景布局一致，局部例外优先："+assets.value.join("；"),
   ]
     .filter(Boolean)
     .join("，"),
@@ -168,6 +188,7 @@ onUnmounted(() => {
   discover.abort();
 });
 async function run() {
+  if(prompt.value.length>15500)return notify("完整提示词过长，请精简镜头或资产描述");
   if (s.edit && !s.images[s.rev])
     return notify("请先保存当前画面，再进行局部修改");
   if (
@@ -176,7 +197,8 @@ async function run() {
         model.value +
         " 发送镜头描述" +
         (s.edit ? "、当前画面" : "") +
-        (supports.value ? "和所选参考图" : "") +
+        (assets.value.length ? "、关联资产视觉设定" : "") +
+        (sending.value.length ? "和 "+sending.value.length+" 张参考图" : "") +
         "，生成 1 张图片可能产生费用。继续吗？",
     )
   )
@@ -190,13 +212,7 @@ async function run() {
       edit: s.edit,
       ratio,
       count: 1,
-      references:
-        supports.value &&
-        !available.value.some(
-          (m) => m.name === model.value && m.references === false,
-        )
-          ? await Promise.all(refs.value.slice(0, 3).map(dataURL))
-          : [],
+      references: await Promise.all(sending.value.map(dataURL)),
       image:
         s.edit && s.images[s.rev] ? await dataURL(s.images[s.rev]) : undefined,
     };
@@ -279,6 +295,7 @@ async function run() {
           >{{ k === "size" ? "景别" : "运镜"
           }}<select v-model="s[k]" :aria-label="k === 'size' ? '景别' : '运镜'">
             <option value="">未设置</option>
+            <option v-if="s[k] && !values.includes(s[k])">{{s[k]}}</option>
             <option v-for="v in values">{{ v }}</option>
           </select></label
         >
@@ -288,6 +305,7 @@ async function run() {
         v-model="s.edit"
         placeholder="补充构图或调整要求（可选）"
       />
+      <p v-if="cameraTips[s.camera]">{{s.camera}} · {{cameraTips[s.camera]}}</p>
     </template>
     <template v-else-if="tab === 2"
       ><div class="row wrap">
@@ -306,6 +324,12 @@ async function run() {
       />
     </template>
     <template v-else>
+      <div class="row wrap">
+        <button class="soft" :disabled="busy||s.locked" @click="pictureInput?.click()">上传本镜画面</button>
+        <input ref="pictureInput" hidden type="file" accept="image/jpeg,image/png,image/webp" @change="framePicture"/>
+        <button class="soft" :disabled="busy||s.locked" @click="framePicture()">生成构图示意</button>
+      </div>
+      <small>保存为新的图片版本，保留旧图。构图示意由程序绘制，仅用于预览景别和构图。</small>
       <div class="row">
         <strong class="grow">画面提示词</strong
         ><button
@@ -347,7 +371,7 @@ async function run() {
           @{{ d.catalog[k].name }}</button
         ><small v-if="!matches.length">请先在素材库上传参考图并命名</small>
       </div>
-      <details>
+      <details :open="!!s.edit">
         <summary>调整要求与负面提示词</summary>
         <textarea rows="2" v-model="s.negative" placeholder="负面提示词" />
         <textarea
@@ -382,6 +406,13 @@ async function run() {
         <img v-for="k in refs" :src="src(k)" class="picked" />
       </div>
     </template>
+    <details v-if="assets.length" open>
+      <summary>项目资产 · {{assets.length}}</summary>
+      <p v-for="line in assets">{{line}}</p>
+      <small>手选与 @ 引用优先，再按角色、场景、道具取主图。未授权时只发送描述。</small>
+      <div class="strip"><img v-for="(key,i) in refs" :key="key" :src="src(key)" :style="{opacity:sending.includes(key)?1:.38}" :title="sending.includes(key)?'将发送 · '+(i+1):'不会发送'"/></div>
+      <small>本次发送 {{sending.length}} / {{refs.length}} 张参考图</small>
+    </details>
     <details class="result">
       <summary>完整提示词 · {{ ratio }}</summary>
       <p>{{ output }}</p>

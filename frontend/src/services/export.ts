@@ -2,7 +2,9 @@ import { zipSync, strToU8 } from "fflate";
 import { download } from "../storage/media";
 import { type Doc, type Shot, fields } from "../service";
 import { encode, loadImage } from "../components/editor/drawing";
-export function csv(doc: Doc) {
+import { cell } from "./columns";
+export function csv(doc: Doc, script?:Doc) {
+  const columns = doc.columns ?? [];
   const quote = (v: string | number) =>
     '"' +
     String(v)
@@ -12,12 +14,13 @@ export function csv(doc: Doc) {
   return (
     "\ufeff" +
     [
-      ["镜号", ...doc.order.map((k) => fields[k]), "运镜", "提示词"],
+      ["镜号", ...doc.order.map((k) => fields[k]), "运镜", "提示词", ...columns.map(c=>c.name)],
       ...doc.shots.map((s, i) => [
         i + 1,
         ...doc.order.map((k) => s[k]),
         s.camera,
         s.prompt,
+        ...columns.map(c=>cell(s,c,script)),
       ]),
     ]
       .map((row) => row.map(quote).join(","))

@@ -1,4 +1,42 @@
 export const id = (): string => crypto.randomUUID();
+export type Direction = { id: string; name: string; value: string };
+export type EntityKind = "角色" | "场景" | "道具";
+export type EntitySnapshot = {
+  id:string; kind:EntityKind; name:string; description:string; revision:number;
+  fields:{name:string;value:string;visual:boolean}[];
+  references:string[];
+};
+export type ProjectEntity = EntitySnapshot & {
+  history?: (EntitySnapshot & { archivedAt:number })[];
+};
+export type EntityLink = {id:string; revision:number; override?:string};
+export type ScriptLink = {
+  shotId:string;
+  voice:string;
+  desc:string;
+  written:{voice:string;desc:string};
+  protected?: ("voice"|"desc")[];
+};
+export type SyncState = {links:ScriptLink[];settings:Direction[];dual:boolean};
+export type QualityRule = {
+  id: string;
+  label: string;
+  kind: "剧情连续性" | "角色一致性" | "镜头合理性" | "拍摄可行性" | "台词时长" | "必填" | "最大值" | "最小值" | "禁止包含" | "前后相同" | "语义检查";
+  level: "警告" | "建议";
+  enabled: boolean;
+  field: string;
+  value: string;
+};
+export type ReviewConfig = { genre:string; constraints:string; rules:QualityRule[] };
+export type Column = {
+  purpose?: "shootingPlan";
+  id: string;
+  name: string;
+  kind: "文本" | "长文本" | "数字" | "单选" | "日期" | "勾选";
+  options?: string[];
+  directionId?: string;
+  hidden?: boolean;
+};
 export const statuses = ["草稿", "制作中", "审阅中", "要求修改", "已完成"];
 export const fields = {
   title: "标题",
@@ -33,6 +71,10 @@ export function stamp(t: number) {
   );
 }
 export const blank = () => ({
+  entityLinks: undefined as EntityLink[] | undefined,
+  cells: undefined as Record<string, string> | undefined,
+  // Missing key inherits the script. null explicitly disables the direction.
+  directions: undefined as Record<string, string | null> | undefined,
   id: id(),
   title: "",
   voice: "",
@@ -69,6 +111,7 @@ export const blank = () => ({
 });
 export type Shot = ReturnType<typeof blank>;
 export const project = (name: string, parent = "") => ({
+  entities: undefined as ProjectEntity[] | undefined,
   participantIds: [] as string[],
   approverIds: [] as string[],
   leaderId: "",
@@ -108,6 +151,12 @@ export const documentOf = (
   parent,
   type,
   shots,
+  entityLinks: undefined as EntityLink[] | undefined,
+  columns: undefined as Column[] | undefined,
+  quality: undefined as ReviewConfig | undefined,
+  directions: undefined as Direction[] | undefined,
+  sourceScriptId: undefined as string | undefined,
+  syncState: undefined as SyncState | undefined,
   status: statuses[0],
   time: Date.now(),
   comments: [] as (string | Feedback)[],

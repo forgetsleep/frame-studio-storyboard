@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StoryStarter from "./StoryStarter.vue";
+import { effectiveDirections, sourceScript } from "../../services/directions";
 import { ref, computed, onUnmounted, watch } from "vue";
 import { Sparkles } from "lucide-vue-next";
 import { type Doc, blank, documentOf } from "../../service";
@@ -97,9 +98,13 @@ async function generate() {
         context: docs.map((a) => ({
           name: a.name,
           body: a.body,
+          directions: effectiveDirections(a),
           shots: a.shots
             .filter((s) => changes.some((c) => c.shot === s.id || !c.shot))
-            .map(({ title, voice, desc }) => ({ title, voice, desc })),
+            .map(s => ({
+              title:s.title, voice:s.voice, desc:s.desc, camera:s.camera,
+              directions: effectiveDirections(sourceScript(a,d.docs) ?? a,s),
+            })),
         })),
       };
       const path =
@@ -210,7 +215,7 @@ async function apply() {
 </script>
 <template>
   <section class="stack assistant">
-    <StoryStarter :project-id="doc.parent" :script-text="script ? doc.body : undefined" />
+    <StoryStarter :project-id="doc.parent" :source-doc="script ? doc : undefined" :script-text="script ? doc.body : undefined" />
     <div class="row wrap">
       <select aria-label="作用范围" v-model="scope" :disabled="busy">
         <option v-for="s in scopes">{{ s }}</option>
@@ -229,7 +234,7 @@ async function apply() {
     >
     <details v-else open>
       <summary>模型参数 · 将向所选服务发送创作文本</summary>
-      <input v-model="options.model" aria-label="模型" />
+      <input v-if="options.provider!==4" v-model="options.model" aria-label="模型" />
       <div class="row">
         <label
           >温度<input

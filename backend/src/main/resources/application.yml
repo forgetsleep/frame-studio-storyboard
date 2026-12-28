@@ -8,6 +8,10 @@ server:
         http-only: true
         same-site: lax
 spring:
+  mvc:
+    async:
+      # Keep SSE model turns alive longer than ChatGateway's 300s upstream timeout.
+      request-timeout: 330s
   servlet:
     multipart:
       max-file-size: 50MB
@@ -27,3 +31,22 @@ spring:
 app:
   upload-dir: ${UPLOAD_DIR:../storage/uploads}
   cors-origins: ${CORS_ORIGINS:http://127.0.0.1:5200,http://localhost:5200}
+
+  chat:
+    directory: ${FRAME_CHAT_DIRECTORY:../storage/chat-vault}
+    key-file: ${FRAME_CHAT_KEY_FILE:${user.home}/.config/frame-studio/personal-chat.key}
+    master-key: ${FRAME_CHAT_MASTER_KEY:}
+    # Default allowlist includes the OpenCode Go OpenAI-compatible endpoint.
+    allowed-bases: ${FRAME_CHAT_ALLOWED_BASES:https://api.deepseek.com/v1,https://api.openai.com/v1,https://api.anthropic.com/v1,https://generativelanguage.googleapis.com/v1beta,https://dashscope.aliyuncs.com/compatible-mode/v1,https://api.moonshot.cn/v1,https://open.bigmodel.cn/api/paas/v4,https://api.siliconflow.cn/v1,https://openrouter.ai/api/v1,https://opencode.ai/inference/go/openai/v1}
+    # An explicit server key enables a shared connection for all authenticated accounts.
+    server:
+      protocol: ${FRAME_CHAT_PROTOCOL:openai}
+      base-url: ${FRAME_CHAT_BASE_URL:https://api.deepseek.com/v1}
+      model: ${FRAME_CHAT_MODEL:deepseek-chat}
+      api-key: ${FRAME_CHAT_API_KEY:}
+
+  search:
+    # bing works without a key; brave / tavily / serper require FRAME_SEARCH_API_KEY.
+    provider: ${FRAME_SEARCH_PROVIDER:bing}
+    api-key: ${FRAME_SEARCH_API_KEY:}
+    bing-endpoint: ${FRAME_SEARCH_BING_ENDPOINT:https://www.bing.com/search}

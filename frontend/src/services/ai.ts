@@ -1,4 +1,4 @@
-import { api } from "../api/client";
+import { api, demo } from "../api/client";
 import { user } from "../api/auth";
 import { reactive } from "vue";
 export const providers = [
@@ -6,6 +6,7 @@ export const providers = [
   "Ollama",
   "Gemini 代理",
   "OpenAI Compatible 代理",
+  ...(demo ? [] : ["服务端默认 · 云端文本"]),
 ];
 export const calls = reactive<{ model: string; at: string; status: string }[]>(
   [],
@@ -18,6 +19,24 @@ export const options = reactive({
   retries: 0,
 });
 // 仅请求本机 Ollama 或部署者提供的同源代理。调用记录不包含正文、鉴权头或密钥。
+export async function serverJson<T>(
+  payload: unknown,
+  signal: AbortSignal,
+  parse: (v: unknown) => T,
+  images?: string[],
+) {
+  const text =
+    "仅返回符合要求的 JSON 对象，不使用 Markdown。\n" + JSON.stringify(payload);
+  const res = await api<{ text: string }>(
+    "/me/chat-connections/server/" + (images ? "vision" : "chat"),
+    "POST",
+    images ? { text, images, confirmed: true } : { text },
+    signal,
+    95000,
+  );
+  const clean = res.text.trim().replace(/^\x60{3}(?:json)?\s*|\x60{3}$/gi, "");
+  return parse(JSON.parse(clean));
+}
 export async function request<T>(
   path: string,
   payload: unknown,
@@ -25,7 +44,18 @@ export async function request<T>(
   signal: AbortSignal,
   parse: (v: unknown) => T,
   ollama = false,
+  images?: string[],
 ) {
+  if (
+    !demo &&
+    !ollama &&
+    !path.startsWith("images/") &&
+    options.provider === 4
+  ) {
+    if (!confirm("将把当前选择的创作内容发送到服务端默认文本模型，继续吗？"))
+      throw Error("已取消");
+    return serverJson(payload, signal, parse);
+  }
   const drawing = !ollama && path.startsWith("images/");
   const entry = reactive({
     model,
@@ -61,10 +91,11 @@ export async function request<T>(
               ? {
                   model,
                   stream: false,
+                  images,
                   think: false,
                   format: "json",
                   prompt: JSON.stringify(payload),
-                  options: { temperature: options.temperature },
+                  options: { temperature: images ? 0 : options.temperature },
                 }
               : {
                   model,

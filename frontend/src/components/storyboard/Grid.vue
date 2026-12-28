@@ -17,11 +17,15 @@ import {
 import { useDiscussion } from "../../review/useDiscussion";
 const { counts } = useDiscussion();
 import CommentBadge from "../../review/CommentBadge.vue";
-const emit = defineEmits<{ review: [id: string] }>();
+import CellInput from "./CellInput.vue";
+import { cell, putCell } from "../../services/columns";
+import { sourceScript } from "../../services/directions";
+import type { Column } from "../../service";
+const emit = defineEmits<{ review: [id: string]; save: [] }>();
 import { fields, type Shot, type Doc } from "../../service";
 import { src } from "../../storage/media";
 import { useStudio } from "../../store";
-const { doc: a } = defineProps<{
+const { doc: a, locked } = defineProps<{
   doc: Doc;
   table: boolean;
   notes: boolean;
@@ -46,6 +50,16 @@ const store = useStudio(),
   over = ref(-1),
   shots = computed(() => a.shots);
 const keys = computed(() => a.order.filter((k) => !a.hidden.includes(k)));
+const columns = computed(() => a.columns?.filter((c) => !c.hidden) ?? []);
+const script = computed(() => sourceScript(a, store.d.docs));
+function edit(s: Shot, c: Column, value?: string | null) {
+  if (locked || s.locked) return;
+  const key = s.id + c.id;
+  if (editing.value !== key) emit("save");
+  editing.value = key;
+  putCell(s, c, value);
+  store.touch(a);
+}
 const img = (s: Shot) => s.images[s.rev];
 </script>
 <template>
@@ -56,7 +70,14 @@ const img = (s: Shot) => s.images[s.rev];
       :style="{ '--cols': String(Math.max(1, cols - (panel >= 0 ? 1 : 0))) }"
     >
       <div v-if="table" class="heads">
-        <b>镜号</b><b>画面</b><b v-for="k in keys">{{ fields[k] }}</b>
+        <b>镜号</b><b>画面</b>
+        <b v-for="c in columns" :key="c.id"
+          >{{ c.name
+          }}<small class="kind">{{
+            c.directionId ? "脚本关联" : c.kind
+          }}</small></b
+        >
+        <b v-for="k in keys">{{ fields[k] }}</b>
       </div>
       <article
         v-for="(s, i) in shots"
@@ -210,6 +231,53 @@ const img = (s: Shot) => s.images[s.rev];
           ><small>{{ s.sec }} 秒</small>
         </div>
         <div v-if="notes || table" class="data" @focusout="editing = ''">
+          <template v-if="table">
+            <div v-for="c in columns" :key="c.id" class="extraCell">
+              <small
+                v-if="
+                  c.directionId &&
+                  !script?.directions?.some((f) => f.id === c.directionId)
+                "
+                >原设定不可用</small
+              >
+              <template v-else>
+                <CellInput
+                  :column="c"
+                  :value="cell(s, c, script)"
+                  :disabled="locked || s.locked"
+                  @edit="edit(s, c, $event)"
+                />
+                <select
+                  v-if="c.directionId"
+                  :aria-label="c.name + '来源'"
+                  :disabled="locked || s.locked"
+                  :value="
+                    s.directions?.[c.directionId] === undefined
+                      ? 'inherit'
+                      : s.directions[c.directionId] === null
+                        ? 'off'
+                        : 'local'
+                  "
+                  @change="
+                    edit(
+                      s,
+                      c,
+                      ($event.target as HTMLSelectElement).value === 'off'
+                        ? null
+                        : ($event.target as HTMLSelectElement).value ===
+                            'inherit'
+                          ? undefined
+                          : cell(s, c, script),
+                    )
+                  "
+                >
+                  <option value="inherit">沿用脚本</option>
+                  <option value="local">单独修改</option>
+                  <option value="off">本镜停用</option>
+                </select>
+              </template>
+            </div>
+          </template>
           <label v-for="k in keys" :key="k" :title="fields[k]"
             ><template v-if="!table"
               ><span v-if="k === 'title'">{{ i + 1 }}.</span
@@ -264,6 +332,22 @@ const img = (s: Shot) => s.images[s.rev];
 </template>
 
 <style scoped>
+.extraCell {
+  background: #eff8f33d;
+  display: table-cell;
+  min-width: 165px;
+  max-width: 240px;
+  vertical-align: top;
+  padding: 9px;
+  border: 1px solid var(--line);
+}
+.extraCell select,
+.kind {
+  display: block;
+  color: #46755e;
+  font-size: 12px;
+  margin-top: 5px;
+}
 .pic .openFrame {
   position: absolute;
   bottom: 8px;

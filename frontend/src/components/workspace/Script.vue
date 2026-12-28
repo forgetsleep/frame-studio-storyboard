@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { maySetStatus, type Project } from "../../api/projectRoles";
 import Comments from "../../Comments.vue";
+import Directions from "../Directions.vue";
+import Cinema from "../Cinema.vue";
+import ScriptSync from "../ScriptSync.vue";
+import ProjectAssets from "../assets/ProjectAssets.vue";
+import {linkMentioned} from "../../services/entities";
+import {baseline,scriptLines} from "../../services/scriptSync";
+import { provideDiscussion } from "../../review/useDiscussion";
 import Transfer from "../Transfer.vue";
 import { ref, computed } from "vue";
 import { PanelLeft } from "lucide-vue-next";
@@ -12,30 +19,26 @@ const props = defineProps<{
   current?: Project;
 }>();
 const emit = defineEmits<{ nav: []; open: [doc: Doc] }>();
+provideDiscussion(props.doc.id);
 import Assistant from "../ai/Assistant.vue";
 const ai = ref(false);
 const review = ref(false),
   note = ref(""),
   store = useStudio(),
   d = store.d;
-const lines = computed(() => {
-  const a = props.doc;
-  if (!a) return [];
-  const v = a.body.split("\n"),
-    w = a.dual ? a.visual.split("\n") : [];
-  return Array.from({ length: Math.max(v.length, w.length) }, (_, i) => ({
-    voice: v[i] || "",
-    desc: w[i] || "",
-  })).filter((l) => l.desc.trim() || l.voice.trim());
-});
+const lines = computed(() => scriptLines(props.doc));
 function convert() {
   const a = props.doc!,
     b = documentOf(
       a.name + " · 分镜",
       a.parent,
       "分镜",
-      lines.value.map((l) => ({ ...blank(), ...l })),
+      lines.value.map(({voice,desc}) => ({ ...blank(), voice,desc })),
     );
+  b.sourceScriptId = a.id;
+  const project = d.projects.find(p=>p.id===a.parent);
+  for (const shot of b.shots) linkMentioned(project,shot);
+  b.syncState = baseline(a,b);
   d.docs.unshift(b);
   store.touch(b, "从脚本拆分");
   emit("open", b);
@@ -78,6 +81,10 @@ function convert() {
       </button>
     </header>
     <div class="tools row">
+      <ScriptSync v-if="!review" :key="doc.id" :doc="doc" />
+      <ProjectAssets v-if="current" :project="current" :doc="doc" :readonly="review" />
+      <Directions :doc="doc" :readonly="review" />
+      <Cinema :doc="doc" :readonly="review" />
       <button
         :class="{ active: !doc.dual }"
         @click="

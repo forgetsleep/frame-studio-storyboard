@@ -227,7 +227,7 @@ public class FrameService {
       } else {
         data.putArray("comments");
         var before=parse(oldDocs.get(docId).content);
-        if(board && !before.path("status").equals(data.path("status"))) {
+        if(!before.path("status").equals(data.path("status"))) {
           String status=data.path("status").asText();
           discussion.log(space,docId,"","审阅状态变更为 "+status.substring(0,Math.min(50,status.length())));
         }
@@ -237,6 +237,7 @@ public class FrameService {
       if (!versionCommand && previousDoc!=null)
         require(parse(previousDoc.content).path("version").asInt(1)==data.path("version").asInt(1),
             "请通过历史版本接口保存版本");
+      if(board) FrameColumns.validate(data);
       var children = data.remove("shots");
       require(children != null && children.isArray(), "缺少镜头列表");
       var doc = bind(space, data, docs.size(), oldDocs, docs, FrameDocument::new);

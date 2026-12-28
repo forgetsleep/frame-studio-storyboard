@@ -56,10 +56,14 @@ const changes = computed(() => {
   if (JSON.stringify(prev.timeline) !== JSON.stringify(doc.timeline))
     rows.push("播放设置有修改");
   if (prev.type === "脚本") {
+    if (JSON.stringify(prev.directions) !== JSON.stringify(doc.directions)) rows.push("创作设定有修改");
     if (prev.body !== doc.body) rows.push("正文有修改");
     if (prev.visual !== doc.visual || prev.dual !== doc.dual)
       rows.push("视听栏有修改");
   } else {
+    if (JSON.stringify(prev.quality) !== JSON.stringify(doc.quality)) rows.push("质量检查规则有修改");
+    if (JSON.stringify(prev.columns) !== JSON.stringify(doc.columns)) rows.push("镜头表字段有修改");
+    if (prev.sourceScriptId !== doc.sourceScriptId) rows.push("关联脚本有修改");
     if (JSON.stringify(prev.tracks || []) !== JSON.stringify(doc.tracks || []))
       rows.push("音轨有修改");
     const oldIds = new Set(prev.shots.map((s) => s.id));
@@ -73,6 +77,8 @@ const changes = computed(() => {
       const diff: string[] = prev.order
         .filter((k) => s[k] !== now[k])
         .map((k) => fields[k]);
+      if (JSON.stringify(s.directions) !== JSON.stringify(now.directions)) diff.push("创作设定");
+      if (JSON.stringify(s.cells) !== JSON.stringify(now.cells)) diff.push("自定义字段");
       if (JSON.stringify(s.attachments) !== JSON.stringify(now.attachments))
         diff.push("关联素材");
       if (i !== j) diff.push("移至第 " + (j + 1) + " 镜");
@@ -156,7 +162,7 @@ async function commit() {
         old?.version,
         name.value.trim(),
       );
-      Object.assign(doc, draft);
+      Object.assign(doc, {entityLinks:undefined,syncState:undefined, sourceScriptId:undefined, directions:undefined, columns:undefined, quality:undefined}, draft);
       if (old) {
         emit("restored");
         cancel();
@@ -194,7 +200,7 @@ async function commit() {
       Date.now(),
       old ? "恢复前自动保存" : name.value.trim() || "版本 " + doc.version,
     );
-    Object.assign(doc, revision);
+    Object.assign(doc, {entityLinks:undefined,syncState:undefined, sourceScriptId:undefined, directions:undefined, columns:undefined, quality:undefined}, revision);
     if (old) emit("restored");
     store.touch(
       doc,

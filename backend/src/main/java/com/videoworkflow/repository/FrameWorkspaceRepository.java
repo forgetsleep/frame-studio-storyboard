@@ -11,4 +11,6 @@ public interface FrameWorkspaceRepository extends JpaRepository<FrameWorkspace, 
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   FrameWorkspace findByOwnerId(String ownerId);
+
+  FrameWorkspace findOneByOwnerId(String ownerId);
 }

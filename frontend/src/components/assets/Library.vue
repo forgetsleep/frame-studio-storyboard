@@ -87,8 +87,9 @@ async function refreshLinks(key: string) {
 }
 watch(active, refreshLinks);
 function references(key: string) {
-  if (linksByKey.value[key]) return linksByKey.value[key];
-  return d.docs.flatMap((doc) => [
+  const entities=d.projects.flatMap(p=>p.entities?.filter(e=>e.references.includes(key)||e.history?.some(v=>v.references.includes(key))).map(e=>p.name+" · "+e.kind+" · "+e.name)??[]);
+  if (linksByKey.value[key]) return entities.concat(linksByKey.value[key]);
+  return entities.concat(d.docs.flatMap((doc) => [
     ...(doc.tracks || [])
       .filter((t) => t.key === key)
       .map((t) => doc.name + " · " + t.kind),
@@ -101,7 +102,7 @@ function references(key: string) {
         ? [doc.name + " · 镜头 " + (i + 1)]
         : [],
     ),
-  ]);
+  ]));
 }
 const retry = ref<File[]>([]);
 async function files(files?: FileList | File[] | null, related = false) {

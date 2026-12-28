@@ -2,11 +2,15 @@
 import { ref, computed, watch } from "vue";
 import { ImagePlus, Globe2, LockKeyhole, Send, X } from "lucide-vue-next";
 import { useDiscussion, type Note } from "./useDiscussion";
-const props = defineProps<{
-  target: string;
-  number: number;
-  offset?: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    target: string;
+    number: number;
+    kind?: "脚本" | "分镜";
+    offset?: number;
+  }>(),
+  { kind: "分镜" },
+);
 const emit = defineEmits<{ sent: [id: string]; pause: [] }>();
 const { feed, change, drafts } = useDiscussion();
 import { team, roster } from "../api/spaces";
@@ -26,6 +30,7 @@ const busy = ref(false),
   failure = ref(""),
   input = ref<HTMLTextAreaElement>(),
   file = ref<HTMLInputElement>();
+const whole = computed(() => "整个" + props.kind);
 const draft = computed(() => {
   drafts[props.target] ??= { text: "", team: !!feed.value?.internal };
   return drafts[props.target];
@@ -131,7 +136,7 @@ async function send() {
     <div v-if="draft.reply || draft.edit" class="row">
       <small class="grow"
         >{{ draft.edit ? "编辑自己的评论" : "正在回复 " + draft.reply?.name }} ·
-        {{ number ? "镜头 " + number : "整个分镜" }}</small
+        {{ number ? "镜头 " + number : whole }}</small
       ><button type="button" title="取消" @click="cancel"><X /></button>
     </div>
     <div class="row" v-if="draft.attachment && !draft.edit">
@@ -143,7 +148,7 @@ async function send() {
       </button>
     </div>
     <small v-if="!draft.edit && !draft.reply && (body || draft.attachment)"
-      >发送至{{ number ? "镜头 " + number : "整个分镜" }}</small
+      >发送至{{ number ? "镜头 " + number : whole }}</small
     >
     <div
       class="row"
@@ -177,7 +182,7 @@ async function send() {
       rows="3"
       maxlength="2000"
       :placeholder="
-        '对' + (number ? '镜头 ' + number : '整个分镜') + '发表评论…'
+        '对' + (number ? '镜头 ' + number : whole) + '发表评论…'
       "
       @focus="emit('pause')"
       @keydown.meta.enter.prevent="send"

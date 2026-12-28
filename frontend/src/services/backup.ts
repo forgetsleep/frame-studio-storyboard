@@ -62,6 +62,7 @@ export async function collect(d: State, parent: string) {
     }
     pack.catalog[k].refs.forEach(include);
   }
+  for(const p of projects) p.entities?.forEach(e=>[e,...(e.history??[])].forEach(v=>v.references.forEach(include)));
   for (const a of [...docs, ...history.map((v) => v.data)]) {
     for (const s of a.shots) {
       s.attachments?.forEach((x) => include(x.key));
@@ -78,6 +79,7 @@ export async function collect(d: State, parent: string) {
 }
 // 包内以短编号代替 URL。仅重写文件字段，避免误改正文中的同名字符串。
 function remap(pack: Package, key: (k: string) => string) {
+  for(const p of pack.projects) p.entities?.forEach(e=>[e,...(e.history??[])].forEach(v=>v.references=v.references.map(key)));
   for (const a of [...pack.docs, ...pack.history.map((h) => h.data)]) {
     a.shots.forEach((s) => {
       s.imageHistory?.forEach((info, i) => {
@@ -307,6 +309,8 @@ export async function restore(bytes: Uint8Array, d: State) {
       shot.id = ids.get(key)!;
     }
     if (!docs.has(a.id)) throw Error("无效文档");
+    if (a.syncState) a.syncState.links=a.syncState.links.map(link=>({...link,shotId:ids.get(a.id+"/"+link.shotId)??link.shotId}));
+    if (a.sourceScriptId) a.sourceScriptId = docs.get(a.sourceScriptId);
     a.id = docs.get(a.id)!;
     a.parent = projects.get(a.parent)!;
   }

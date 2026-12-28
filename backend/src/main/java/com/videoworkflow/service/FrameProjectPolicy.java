@@ -73,6 +73,8 @@ public class FrameProjectPolicy {
         if (!approvers(data).isEmpty()) throw new ResponseStatusException(BAD_REQUEST, "请在创建后分配审批人员");
       } else if (!managed.contains(id)) {
         var original = parse(prior.content);
+        if (!editable.contains(id))
+          permit(original.path("entities").equals(data.path("entities")), "无权编辑项目资产库");
         permit(Objects.equals(data.path("leaderId").asText(""), Objects.toString(prior.leaderId,""))
             && ids(data.path("participantIds")).equals(prior.participants)
             && approvers(data).equals(approvers(original)), "仅项目负责人或管理员可分配权限");

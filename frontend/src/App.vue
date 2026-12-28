@@ -3,6 +3,7 @@ import StoryStarter from "./components/ai/StoryStarter.vue";
 import Transfer from "./components/Transfer.vue";
 import { src, message } from "./storage/media";
 import Library from "./components/assets/Library.vue";
+import ProjectAssets from "./components/assets/ProjectAssets.vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -75,6 +76,21 @@ const store = useStudio(),
   d = store.d,
   route = useRoute(),
   router = useRouter();
+import TaskHub from './agent/TaskHub.vue'
+import ChatStudio from './agent/ChatStudio.vue';
+import {createChat,useChats} from './agent/sessions';
+const {chats,problem:chatStorageError,loading:chatsLoading,removeChat:deleteChat}=useChats();
+const inChat=computed(()=>route.params.page==='chat');
+const chat=computed(()=>inChat.value?chats.value.find(c=>c.id===route.params.id):undefined);
+const moreChats=ref(false);
+function newChat(){
+ const c=createChat();chats.value.unshift(c);drawer.value=false;router.push('/chat/'+c.id);
+}
+async function removeChat(key:string){
+ if(!confirm('移除此对话及未保存的草稿？已存入项目的文档不受影响。'))return;
+ if(chat.value?.id===key)router.replace('/0');
+ await deleteChat(key);
+}
 const nav = [
     "首页",
     "素材",
@@ -338,6 +354,7 @@ function archive(id: string) {
       </button>
     </div></Teleport
   >
+  <TaskHub />
   <div class="shell" @click="menu = false">
     <div
       v-if="demo || status"
@@ -417,10 +434,11 @@ function archive(id: string) {
           <ChevronsLeft />
         </button>
       </div>
+      <button class="navItem chat-start" @click="newChat"><SquarePen/>新建对话</button>
       <button
         v-for="(n, i) in nav"
         class="navItem"
-        :class="{ active: !current && page === i }"
+        :class="{ active: !inChat && !current && page === i }"
         @click="
           i === 3 && !team && active
             ? (dialog = '收到的邀请')
@@ -431,6 +449,14 @@ function archive(id: string) {
         <component :is="icons[i]" />{{ n
         }}<b v-if="i === 2 && team && unreadCount">{{ unreadCount }}</b>
       </button>
+      <template v-if="chats.length">
+        <hr />
+        <div class="row muted">最近对话<span class="grow"/><button v-if="chats.length>4" @click="moreChats=!moreChats">{{moreChats?'收起':'全部'}}</button></div>
+        <div v-for="c in chats.slice(0,moreChats?undefined:4)" :key="c.id" class="row chat-recent" :class="{active:chat===c}">
+          <button class="grow" @click="router.push('/chat/'+c.id);drawer=false"><MessageCircle/><span>{{c.title||'新对话'}}</span></button>
+          <button title="移除对话" @click="removeChat(c.id)"><X/></button>
+        </div>
+      </template>
       <hr />
       <div class="row muted">
         项目 <span class="grow" /><button
@@ -484,8 +510,22 @@ function archive(id: string) {
       :docs="d.docs"
       @count="unreadCount = $event"
     />
+    <ChatStudio
+      v-if="chat"
+      :key="chat.id"
+      :chat="chat"
+      :storage-error="chatStorageError"
+      @nav="drawer = true"
+    />
+    <main v-else-if="inChat && chatsLoading" class="contents">
+      <p>正在加载对话记录…</p>
+    </main>
+    <main v-else-if="inChat" class="contents">
+      <p>此对话已移除，或不在当前空间。</p>
+      <button class="black" @click="newChat">新建对话</button>
+    </main>
     <ReadOnlyDocument
-      v-if="
+      v-else-if="
         doc &&
         (!rights(current).edit ||
           (doc.status === '已完成' && !rights(current).approve))
@@ -544,6 +584,7 @@ function archive(id: string) {
             v-if="current && rights(current).edit && !current.archived"
             :project-id="current.id"
           />
+          <ProjectAssets v-if="current" :key="current.id" :project="current" />
           <Transfer v-if="!page" :parent="current?.id" />
           <div
             v-if="page !== 3 && (!current || rights(current).edit)"
@@ -931,3 +972,7 @@ function archive(id: string) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.nav .chat-start{background:#eeeffb;color:#374880;font-weight:600;margin-bottom:7px;flex:none}.nav .chat-start:hover{background:#e3e7fd}.chat-recent .grow{justify-content:flex-start}.chat-recent span{overflow:hidden;text-overflow:ellipsis}.chat-recent>button:last-child{color:#848484}.chat-recent:not(:hover):not(:focus-within)>button:last-child{opacity:.5}
+</style>

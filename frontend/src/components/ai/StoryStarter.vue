@@ -16,7 +16,10 @@ import { useStudio } from "../../store";
 import { rights } from "../../api/projectRoles";
 import { flush } from "../../api/workspace";
 import { demo } from "../../api/client";
-import { documentOf, type Shot } from "../../service";
+import { documentOf, type Shot, type Doc } from "../../service";
+import { effectiveDirections } from "../../services/directions";
+import {baseline} from "../../services/scriptSync";
+import {assetText,linkMentioned} from "../../services/entities";
 import {
   styles,
   payload,
@@ -24,14 +27,16 @@ import {
   parseStory,
   type Brief,
 } from "../../services/storyStarter";
-import { options, request, providers } from "../../services/ai";
+import { options, request, providers,serverJson } from "../../services/ai";
 const props = defineProps<{
   projectId: string;
   welcomeName?: string;
   scriptText?: string;
+  sourceDoc?: Doc;
 }>();
 const store = useStudio(),
   router = useRouter();
+const assetProject=computed(()=>store.d.projects.find(p=>p.id===props.projectId));
 const modal = ref<HTMLDialogElement>(),
   source = ref(""),
   text = ref(""),
@@ -71,7 +76,7 @@ const rows = ref<Shot[]>([]),
 const total = computed(() =>
   Number(rows.value.reduce((a, r) => a + Number(r.sec), 0).toFixed(2)),
 );
-const generated = ref<{ style: string; duration: number; ai: boolean }>();
+const generated = ref<{ style: string; duration: number; ai: boolean; sourceId?:string }>();
 const origin = computed(() => (script.value ? text.value : source.value));
 let controller: AbortController | undefined;
 onUnmounted(() => controller?.abort());
@@ -136,7 +141,9 @@ async function generate() {
     instruction: [
       easy.value ? style.value?.prompt : instruction.value.trim(),
       character.value.trim(),
-      "按一个人用手机就能完成的方式设计。desc 必须写清手机位置、拍摄对象、具体动作，不需要摄影术语。各镜头主体和服装保持一致。",
+      easy.value ? "优先采用单人手机拍摄，写清手机位置、拍摄对象与动作。" : "写清机位、拍摄对象与具体动作。",
+      script.value && props.sourceDoc ? effectiveDirections(props.sourceDoc).map(f=>f.name+"："+f.value).join("；") : "",
+      script.value&&props.sourceDoc?assetText(assetProject.value,props.sourceDoc).join("；"):"",
     ]
       .filter(Boolean)
       .join("。"),
@@ -148,14 +155,15 @@ async function generate() {
   busy.value = true;
   controller = new AbortController();
   try {
-    const using =
+    if(engine.value===3&&!confirm("向服务端默认文本模型发送主题、脚本、创作设定与提示词生成分镜？"))return;
+    const using = engine.value===3?"server":
       engine.value === 2
         ? await localModel(controller.signal, model.value)
         : engine.value === 1
           ? model.value.trim()
           : "";
     if (controller.signal.aborted) return;
-    const result = using
+    const result = engine.value===3 ? await serverJson(payload(brief),controller.signal,v=>parseStory(brief,v)) : using
       ? await request(
           "storyboards/generate",
           payload(brief),
@@ -181,7 +189,9 @@ async function generate() {
       style: brief.style,
       duration: brief.duration,
       ai: !!using,
+        sourceId: brief.script ? props.sourceDoc?.id : undefined,
     };
+    for(const s of result) linkMentioned(assetProject.value,s);
     rows.value = result;
     title.value = brief.source.split("\n")[0].slice(0, 36);
     preview.value = true;
@@ -226,11 +236,13 @@ async function save() {
             }),
           );
           if (!asset) throw Error("画面保存失败，请重试");
+          store.d.catalog[asset].details["画面来源"]=kind;
           savedImages.set(url, asset);
         }
         r.images = [asset];
         r.rev = 0;
         if (r.imageHistory.length) r.imageHistory[0].assetId = asset;
+        else r.imageHistory.push({assetId:asset,at:Date.now(),source:"构图示意",prompt:r.prompt,reference:""});
       }
       const board = documentOf(title.value.trim(), project.id, "分镜", shots);
       board.hidden = ["dialogue"];
@@ -243,6 +255,8 @@ async function save() {
         .map((s) => s.desc.trim().replace(/[\r\n]+/g, " "))
         .join("\n");
       pendingId.value = board.id;
+      board.sourceScriptId = generated.value?.sourceId ?? scriptDoc.id;
+      if(!generated.value?.sourceId) board.syncState=baseline(scriptDoc,board);
       store.d.docs.unshift(board, scriptDoc);
       store.log("创建脚本与分镜 · " + board.name);
       await nextTick();
@@ -380,7 +394,7 @@ async function save() {
                   v-model.number="count"
               /></label>
             </div>
-            <details :open="!easy">
+            <details :open="!easy||!demo">
               <summary>模型和主角设置</summary>
               <label
                 >主角特征（选填）<input
@@ -390,7 +404,7 @@ async function save() {
               /></label>
               <label
                 >生成方式<select v-model="engine">
-                  <option :value="2">自动 · 优先本机 AI</option>
+                  <option v-if="!demo" :value="3">服务端默认 · 云端 AI</option><option :value="2">自动 · 优先本机 AI</option>
                   <option :value="0">离线模板</option>
                   <option :value="1">{{ providers[1] }} · 本地模型</option>
                 </select></label
@@ -399,12 +413,12 @@ async function save() {
                 >模型名称<input v-model="model"
               /></label>
               <small>{{
-                engine
+                engine===3?"确认后向服务端配置的云端文本模型发送创作内容。":engine
                   ? "主题、脚本和提示词将发送给本机 Ollama，请先启动已安装的模型。"
                   : "离线模式按模板编排，补充要求写入画面提示词，不调用 AI。平台偏好仅用于模型生成。"
               }}</small>
             </details>
-            <small v-if="engine === 2"
+            <small v-if="engine===3">使用服务端默认云端模型生成脚本和分镜。</small><small v-else-if="engine === 2"
               >点击生成后优先使用本机 Ollama
               生成脚本，未检测到支持的模型时使用离线示例。</small
             >
@@ -472,6 +486,7 @@ async function save() {
             }}
           </p>
           <GuidePreview
+            :project="assetProject"
             v-if="!advanced"
             :rows="rows"
             :pictures="pictures"
@@ -543,7 +558,7 @@ async function save() {
           ><button v-if="rows.length" @click="preview = true">上次预览</button
           ><button class="black" @click="generate">
             {{
-              engine === 1
+              (engine === 1 || engine===3)
                 ? "AI 生成分镜"
                 : easy || engine === 2
                   ? "生成分镜样片"

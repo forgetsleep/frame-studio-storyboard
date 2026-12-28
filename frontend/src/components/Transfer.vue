@@ -5,6 +5,7 @@ import { useRouter } from "vue-router";
 import { useStudio } from "../store";
 import { type Doc } from "../service";
 import { collect, bundle, restore } from "../services/backup";
+import { sourceScript } from "../services/directions";
 import { storyboard, pictures, csv } from "../services/export";
 import { download, notify } from "../storage/media";
 const emit = defineEmits<{ movie: [] }>();
@@ -47,7 +48,7 @@ async function transfer(i: number, file?: File) {
         if (i === 2) await storyboard(doc, p.name);
         if (i === 3)
           download(
-            new Blob([csv(doc)], { type: "text/csv" }),
+            new Blob([csv(doc, sourceScript(doc, store.d.docs))], { type: "text/csv" }),
             doc.name + ".csv",
           );
         if (i > 3) await pictures(doc, i === 5);

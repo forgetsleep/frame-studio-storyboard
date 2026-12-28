@@ -9,8 +9,8 @@ import java.util.concurrent.Flow;
 /** Bound the response before buffering it; a model service must not exhaust the application heap. */
 final class LimitedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
   private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
-  private Flow.Subscription subscription;
   private final int limit;
+  private Flow.Subscription subscription;
   LimitedBodySubscriber() { this(262144); }
   LimitedBodySubscriber(int limit) { this.limit = limit; }
   private long received;

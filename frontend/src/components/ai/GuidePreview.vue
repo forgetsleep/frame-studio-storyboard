@@ -2,9 +2,11 @@
 import { ref, computed, onUnmounted, watch } from "vue";
 import { Play, Pause, Download, Sparkles } from "lucide-vue-next";
 import type { Shot } from "../../service";
+import {assetText,type Project} from "../../services/entities";
 import { guide } from "../../services/guide";
 import { listProviders, request } from "../../services/ai";
 const props = defineProps<{
+  project?: Project;
   rows: Shot[];
   pictures: string[];
   style: string;
@@ -204,7 +206,7 @@ async function paint(firstOnly: boolean) {
           service.name +
           " 发送 " +
           todo.length +
-          " 个镜头的描述和角色要求" +
+          " 个镜头的描述、角色要求与关联资产视觉设定" +
           (service.references && !firstOnly
             ? "，后续镜头还会发送首镜参考图"
             : "") +
@@ -230,6 +232,7 @@ async function paint(firstOnly: boolean) {
             r.desc,
             r.size,
             r.camera,
+            ...assetText(props.project,r),
             "保持主角、服饰与场景连续，无字幕",
           ].join("，"),
           count: 1,
