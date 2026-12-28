@@ -18,17 +18,13 @@ import {
   Captions,
 } from "lucide-vue-next";
 import type { usePlayback } from "../../composables/usePlayback";
-import { team } from "../../api/spaces";
+
 import Voice from "./Voice.vue";
-import LegacyVoice from "./LegacyVoice.vue";
+
 import Pace from "./Pace.vue";
 import AudioMixer from "./AudioMixer.vue";
 import { src } from "../../storage/media";
-import { failed } from "../../api/workspace";
-import { useSaveLabel } from "../../composables/useSaveLabel";
-import { useStudio } from "../../store";
-const store = useStudio();
-const saveLabel = useSaveLabel();
+// 保存状态不在播放条重复：统一 SaveStatusPill 在聚焦顶栏一处（2026-12-28 Julian）。
 const {
   doc: a,
   playback,
@@ -209,15 +205,12 @@ function precise(e: Event) {
       <span class="clock"
         >{{ stamp(current) }} / {{ stamp(total) }}</span
       >
-      <span class="saveState" role="status" :class="{ failed }">{{ saveLabel }}</span>
-      <button v-if="failed" class="saveRetry" title="重新保存" @click="void store.saveNow().catch(() => {})">重试</button>
       <button class="moreTime" :aria-expanded="detailed" @click="detailed=!detailed">
-        <Clock3/>{{detailed ? '收起' : team ? '配音与时长' : '旁白与时长'}}
+        <Clock3/>{{detailed ? '收起' : '旁白与时长'}}
       </button>
     </div>
     <div v-show="detailed" class="row timeTools">
-      <LegacyVoice v-if="team" :upload="async (event) => mixer?.add(event, '配音')" :doc="a" :locked="locked" :index="index" :playing="playing" :current="current" @pause="pause" @jump="jump" @apply="playback.applyPace" @start="pause();seek(0);play()" />
-      <Voice v-else
+      <Voice
         :doc="a"
         :locked="locked"
         :index="index"
@@ -465,9 +458,6 @@ function precise(e: Event) {
   height: auto;
   padding: 4px 0;
 }
-.saveState{font-size:12px;color:#6d7069;white-space:nowrap}
-.saveState.failed{color:#b3261e;font-weight:600}
-.saveRetry{font-size:12px;padding:4px 10px}
 .timeline input[type="number"] {
   width: 68px;
   text-align: center;

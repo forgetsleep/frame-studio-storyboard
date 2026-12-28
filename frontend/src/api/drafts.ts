@@ -11,7 +11,7 @@ export type ShotDraft = Pick<
   Shot,
   | "id" | "title" | "voice" | "dialogue" | "desc" | "size" | "cast" | "sound"
   | "sub" | "sec" | "locked" | "camera" | "angle" | "images" | "reference" | "rev"
->;
+> & { narration?: Shot["narration"] | null; narrationTakes?: Shot["narrationTakes"] };
 export type DocPayload = {
   id: string; name: string; parent: string; type: string; status: string;
   body: string; visual: string; dual: boolean; selected: string;
@@ -69,6 +69,10 @@ export function payloadOf(doc: Doc): DocPayload {
       id: s.id, title: s.title, voice: s.voice, dialogue: s.dialogue,
       desc: s.desc, size: s.size, cast: s.cast, sound: s.sound, sub: s.sub,
       sec: s.sec, locked: !!s.locked, camera: s.camera, angle: s.angle,
+      ...(s.narration || s.narrationTakes ? {
+        narration: s.narration ? { ...s.narration } : null,
+        narrationTakes: s.narrationTakes?.map(take => ({ ...take })) || [],
+      } : {}),
       images: [...(s.images || [])], reference: s.reference || "", rev: s.rev || 0,
     })),
   };

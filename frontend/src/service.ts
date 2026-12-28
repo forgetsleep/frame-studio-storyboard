@@ -1,5 +1,13 @@
 export const id = (): string => crypto.randomUUID();
 export const statuses = ["草稿", "制作中", "审阅中", "要求修改", "已完成"];
+/** 状态色（色点/胶囊底/字色），与 StudioHub st0-st4 同口径，自定义状态菜单共用。 */
+export const statusTone: Record<string, { dot: string; bg: string; color: string }> = {
+  草稿: { dot: "#9a9a92", bg: "#ececea", color: "#5f5f58" },
+  制作中: { dot: "#315bdb", bg: "#e3ecfd", color: "#315bdb" },
+  审阅中: { dot: "#e8b34b", bg: "#fdf0d3", color: "#8a6414" },
+  要求修改: { dot: "#d95f52", bg: "#fbe3e0", color: "#b43b30" },
+  已完成: { dot: "#2e9e57", bg: "#dff2e4", color: "#1e7a3c" },
+};
 export const fields = {
   title: "标题",
   voice: "旁白",
@@ -64,7 +72,8 @@ export const blank = () => ({
   locked: false,
   prompt: "",
   mentions: {} as Record<string, string>,
-  narration: undefined as undefined | { key: string; duration: number; text: string; recordedAt: number },
+  narration: undefined as undefined | NarrationTake,
+  narrationTakes: undefined as undefined | NarrationTake[],
   status: "" as string,
   angle: "平视",
   negative: "",
@@ -74,6 +83,7 @@ export const blank = () => ({
   camera: "固定",
   style: "手绘",
 });
+export type NarrationTake = { key: string; duration: number; text: string; recordedAt: number; voicePack?: string };
 export type Shot = ReturnType<typeof blank>;
 export const project = (name: string, parent = "") => ({
   participantIds: [] as string[],

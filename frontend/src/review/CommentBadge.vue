@@ -18,9 +18,12 @@ const { counts } = useDiscussion();
 button.note-badge {
   position: absolute;
   z-index: 2;
-  left: 7px;
-  top: 7px;
-  background: #121519cb;
+  left: 8px;
+  bottom: 8px;
+  background: rgba(22,22,23,.82);
+  font-size: 12px;
+  border: 0;
+  border-radius: 999px;
   color: white;
   min-height: 28px;
   padding: 4px 8px;

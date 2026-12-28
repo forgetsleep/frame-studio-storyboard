@@ -444,7 +444,9 @@ export function applyRecovery(item: RecoveryItem, data: Studio, opts: RecoveryOp
     data.docs = data.docs.filter((d) => d.id !== record.docId);
   } else if (record.payload) {
     const p = record.payload;
-    const shots = p.shots.map((sh) => {
+    const shots = p.shots.map((draft) => {
+      const sh = { ...draft };
+      if (sh.narration === null) sh.narration = undefined;
       const old = doc?.shots.find((x) => x.id === sh.id);
       return old
         ? { ...old, ...sh, comments: old.comments, attachments: old.attachments,

@@ -13,7 +13,7 @@ import {
   canApprove,
   canManage,
   diffChips,
-  diffRows,
+  diffSentence,
   inReview,
   isApproved,
   manageReason,
@@ -21,9 +21,11 @@ import {
   nodeLabel,
   nodeTime,
   statusLabel,
+  type DiffType,
   type Timeline,
   type VersionNode,
 } from "./teamVersion";
+import TeamDiffList from "./TeamDiffList.vue";
 
 const { doc, disabled, unresolvedComments, unfinishedTasks } = defineProps<{
   doc: Doc;
@@ -58,12 +60,26 @@ function fail(e: unknown, prefix = "") {
 const nodes = ref<VersionNode[]>([]);
 const role = ref<Role | undefined>(active.value?.role);
 const demoMode = demo;
-const filter = ref<"all" | "milestone" | "approved">("all");
-const member = ref("");
-const picked = ref<string[]>([]);
+const checkpointsOpen = ref(false);
 const selectedKey = ref("current");
 const expandedDiff = ref("");
-const vsCurrentKey = ref("");
+// 里程碑卡胶囊选中的差异类型（按节点记），传给清单组件受控筛选。
+const diffTypeByNode = ref<Record<string, DiffType | "">>({});
+function chipClick(node: VersionNode, type: DiffType | "none") {
+  const key = nodeKey(node);
+  if (expandedDiff.value !== key) {
+    expandedDiff.value = key;
+    diffTypeByNode.value = { ...diffTypeByNode.value, [key]: type === "none" ? "" : type };
+  } else if (type !== "none") {
+    // 已展开时再点同类型胶囊取消筛选（清单不收起），点其他类型切换筛选。
+    diffTypeByNode.value = {
+      ...diffTypeByNode.value,
+      [key]: diffTypeByNode.value[key] === type ? "" : type,
+    };
+  } else expandedDiff.value = "";
+}
+// 轻量版固定对比：与上一版 / 与已批准版，older→newer 真实计算。
+const compare = ref<{ older: VersionNode; newer: VersionNode; label: string } | undefined>();
 const menuKey = ref("");
 const openGroups = ref<Set<string>>(new Set());
 
@@ -73,43 +89,20 @@ const sorted = computed(() =>
 const milestones = computed(() =>
   sorted.value.filter((n) => n.kind === "milestone"),
 );
-const authors = computed(() => {
-  const map = new Map<string, string>();
-  for (const n of sorted.value)
-    if (n.authorId || n.authorName)
-      map.set(n.authorId || n.authorName!, n.authorName || "未记录");
-  return [...map].map(([id, name]) => ({ id, name }));
-});
-const filtered = computed(() =>
-  sorted.value.filter((n) => {
-    if (filter.value === "milestone" && n.kind !== "milestone") return false;
-    if (filter.value === "approved" && !isApproved(n)) return false;
-    if (member.value && (n.authorId || n.authorName) !== member.value)
-      return false;
-    return true;
-  }),
+const checkpoints = computed(() =>
+  sorted.value.filter((n) => n.kind === "checkpoint"),
 );
-type Entry =
-  | { type: "node"; node: VersionNode }
-  | { type: "group"; day: string; label: string; kids: VersionNode[] };
-const entries = computed<Entry[]>(() => {
-  const out: Entry[] = [];
-  for (const n of filtered.value) {
-    if (n.kind === "checkpoint") {
-      const day = new Date(nodeTime(n)).toLocaleDateString("zh-CN");
-      const last = out[out.length - 1];
-      if (last?.type === "group" && last.day === day) {
-        last.kids.push(n);
-        last.label = "自动检查点 · " + day + "（" + last.kids.length + " 个）";
-        continue;
-      }
-      out.push({
-        type: "group",
-        day,
-        label: "自动检查点 · " + day + "（1 个）",
-        kids: [n],
-      });
-    } else out.push({ type: "node", node: n });
+type CheckpointGroup = { day: string; label: string; kids: VersionNode[] };
+const checkpointGroups = computed<CheckpointGroup[]>(() => {
+  const out: CheckpointGroup[] = [];
+  for (const n of checkpoints.value) {
+    const day = new Date(nodeTime(n)).toLocaleDateString("zh-CN");
+    const last = out[out.length - 1];
+    if (last?.day === day) {
+      last.kids.push(n);
+      last.label = "自动检查点 · " + day + "（" + last.kids.length + " 个）";
+    } else
+      out.push({ day, label: "自动检查点 · " + day + "（1 个）", kids: [n] });
   }
   return out;
 });
@@ -119,15 +112,19 @@ function prevMilestone(n: VersionNode) {
   const i = list.findIndex((m) => nodeKey(m) === nodeKey(n));
   return i >= 0 ? list[i + 1] : undefined;
 }
-const comparePair = computed(() => {
-  if (picked.value.length !== 2) return undefined;
-  const [a, b] = picked.value.map(byKey);
-  if (!a || !b) return undefined;
-  return nodeTime(a) <= nodeTime(b) ? { older: a, newer: b } : { older: b, newer: a };
-});
-const vsCurrent = computed(() =>
-  vsCurrentKey.value ? byKey(vsCurrentKey.value) : undefined,
-);
+function approvedTarget(n: VersionNode) {
+  return milestones.value.find(
+    (m) => nodeKey(m) !== nodeKey(n) && isApproved(m),
+  );
+}
+function openCompare(older: VersionNode, newer: VersionNode, label: string) {
+  menuKey.value = "";
+  compare.value =
+    compare.value?.label === label &&
+    nodeKey(compare.value.newer) === nodeKey(newer)
+      ? undefined
+      : { older, newer, label };
+}
 const currentVersionNo = computed(() => {
   const sel = byKey(selectedKey.value);
   return sel?.kind === "milestone" && sel.versionNo != null
@@ -152,6 +149,11 @@ async function load() {
         at: s.at,
         authorId: s.authorId,
         authorName: s.authorName || "本机用户",
+        approvedByName: s.approvedByName,
+        approvedAt: s.approvedAt,
+        returnedByName: s.returnedByName,
+        returnedAt: s.returnedAt,
+        returnOpinion: s.returnOpinion,
         locked: false,
         data: s.data,
       }));
@@ -169,12 +171,6 @@ async function load() {
 }
 onMounted(load);
 
-function togglePick(n: VersionNode) {
-  const key = nodeKey(n);
-  picked.value = picked.value.includes(key)
-    ? picked.value.filter((k) => k !== key)
-    : [...picked.value.slice(-1), key];
-}
 function viewNode(n: VersionNode) {
   menuKey.value = "";
   if (!n.data) {
@@ -210,6 +206,28 @@ const pillClass = (n: VersionNode) =>
     已退回: "back",
     已完成: "ok",
   })[statusLabel(n.status)] || "doing";
+const stampText = (at?: number) =>
+  at
+    ? new Date(at).toLocaleString("zh-CN", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+// 检查点摘要写明修改人：summary 本身只有差异句，前缀作者；无 summary 时
+// 与更旧的相邻节点真实计算，算不出就明示，不编造。
+function checkpointSummary(n: VersionNode): string {
+  const who = n.authorName || "未记录";
+  let text = (n.summary || "").trim();
+  if (!text) {
+    const i = sorted.value.findIndex((x) => nodeKey(x) === nodeKey(n));
+    const older = i >= 0 ? sorted.value[i + 1] : undefined;
+    text =
+      older?.data && n.data ? diffSentence(older.data, n.data) : "自动保存";
+  }
+  return text.startsWith(who) ? text : who + "：" + text;
+}
 
 // ---- 弹窗 ----
 type DialogKind =
@@ -242,41 +260,14 @@ function openDialog(kind: DialogKind, node?: VersionNode) {
   sharePassword.value = "";
   shareDays.value = 7;
   dialog.value = { kind, node };
-  if (kind === "approve" && node) void loadTasks();
+  if (kind === "approve" && node) loadTasks();
 }
-async function loadTasks() {
-  tasksCount.value = null;
-  if (unfinishedTasks !== undefined) {
-    tasksCount.value = unfinishedTasks;
-    tasksNote.value = "";
-    return;
-  }
-  if (demoMode) {
-    tasksNote.value = "演示模式未接任务接口，未完成任务数未知。";
-    return;
-  }
-  tasksNote.value = "正在读取未完成任务…";
-  try {
-    const data = await api<unknown>(
-      "/frame/shot-tasks?docId=" + encodeURIComponent(doc.id),
-    );
-    const list = Array.isArray(data)
-      ? data
-      : ((data as { tasks?: unknown[] })?.tasks ?? null);
-    if (list)
-      tasksCount.value = list.filter((t) => {
-        const row = t as { done?: boolean; completed?: boolean; status?: string };
-        return !row.done && !row.completed && row.status !== "已完成" && row.status !== "done";
-      }).length;
-    else if (typeof (data as { unfinished?: number })?.unfinished === "number")
-      tasksCount.value = (data as { unfinished: number }).unfinished;
-    else if (typeof (data as { count?: number })?.count === "number")
-      tasksCount.value = (data as { count: number }).count;
-    tasksNote.value =
-      tasksCount.value === null ? "任务接口返回格式无法识别，未完成任务数未知。" : "";
-  } catch {
-    tasksNote.value = "未取到任务数据（shot-tasks 接口不可用），未完成任务数未知。";
-  }
+function loadTasks() {
+  // 小团队化后批准检查单按文档级分工状态计，不再读镜头级任务接口。
+  tasksCount.value = unfinishedTasks ?? (doc.status === "已完成" ? 0 : 1);
+  tasksNote.value = doc.status === "已完成"
+    ? "文档分工状态已完成。"
+    : "按文档分工状态计：当前文档尚未完成，批准只锁定这一版内容。";
 }
 const approvePrev = computed(() => {
   const node = dialog.value?.node;
@@ -610,13 +601,39 @@ function menuItems(n: VersionNode) {
         : "",
     action: () => openDialog("share", n),
   });
-  items.push({
-    label: "与当前对比",
-    action: () => {
-      menuKey.value = "";
-      vsCurrentKey.value = vsCurrentKey.value === nodeKey(n) ? "" : nodeKey(n);
-    },
-  });
+  if (n.kind === "milestone") {
+    const prev = prevMilestone(n);
+    items.push({
+      label: "与上一版比",
+      disabled: !prev || !prev.data || !n.data,
+      reason: !prev
+        ? "首版，没有上一版"
+        : !prev.data || !n.data
+          ? "上一版数据缺失，无法计算"
+          : "",
+      action: () =>
+        prev && openCompare(prev, n, "与上一版比：" + nodeLabel(prev) + " → " + nodeLabel(n)),
+    });
+    const approved = approvedTarget(n);
+    items.push({
+      label: approved ? "与已批准版比（v" + (approved.versionNo ?? approved.ref) + "）" : "与已批准版比",
+      disabled: !approved || !approved.data || !n.data,
+      reason: !approved
+        ? isApproved(n)
+          ? "本版即已批准版"
+          : "尚无已批准版"
+        : !approved.data || !n.data
+          ? "已批准版数据缺失，无法计算"
+          : "",
+      action: () =>
+        approved &&
+        openCompare(
+          approved,
+          n,
+          "与已批准版比：" + nodeLabel(approved) + " → " + nodeLabel(n),
+        ),
+    });
+  }
   if (n.kind === "milestone")
     items.push({
       label: "删除版本信息",
@@ -645,7 +662,7 @@ function menuItems(n: VersionNode) {
       <header class="tv-head">
         <div>
           <h2>版本历史</h2>
-          <p>自动检查点每 15 分钟（有改动时）折叠保存；里程碑由编辑手动保存，提交审阅不自动建版。勾选两个节点可对比任意两版。</p>
+          <p>里程碑由编辑手动保存，提交审阅不自动建版；自动检查点在底部，平时不占地方。</p>
         </div>
         <button class="tv-plain" aria-label="关闭版本历史" @click="emit('close')">
           <X :size="18" />关闭
@@ -667,88 +684,16 @@ function menuItems(n: VersionNode) {
       </p>
       <div v-if="error" class="tv-error" role="alert">{{ error }}</div>
 
-      <div class="tv-filters" role="group" aria-label="时间线筛选">
-        <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部</button>
-        <button :class="{ on: filter === 'milestone' }" @click="filter = 'milestone'">
-          只看里程碑
-        </button>
-        <button :class="{ on: filter === 'approved' }" @click="filter = 'approved'">
-          只看已批准
-        </button>
-        <select v-model="member" aria-label="按成员筛选">
-          <option value="">全部成员</option>
-          <option v-for="a in authors" :key="a.id" :value="a.id">{{ a.name }}</option>
-        </select>
-      </div>
-
-      <div v-if="comparePair" class="tv-compare" aria-label="两节点对比">
-        <h3>
-          对比：{{ nodeLabel(comparePair.older) }} → {{ nodeLabel(comparePair.newer) }}
-        </h3>
-        <template v-if="comparePair.older.data && comparePair.newer.data">
-          <div class="tv-chips">
-            <span
-              v-for="chip in diffChips(comparePair.older.data, comparePair.newer.data)"
-              :key="chip.text"
-              class="tv-chip"
-              :class="chip.cls"
-              >{{ chip.text }}</span
-            >
-          </div>
-          <button
-            v-for="row in diffRows(comparePair.older.data, comparePair.newer.data)"
-            :key="row.key"
-            class="tv-diffrow"
-            @click="row.shotId && emit('locate', row.shotId)"
-          >
-            <span class="tv-tag" :class="row.cls">{{ row.tag }}</span>
-            <span>
-              {{ row.title }}
-              <small v-for="v in row.values" :key="v.label">
-                {{ v.label }}：<s>{{ v.left || "（空）" }}</s> → {{ v.right || "（空）" }}
-              </small>
-            </span>
-          </button>
-          <p
-            v-if="!diffRows(comparePair.older.data, comparePair.newer.data).length"
-            class="tv-muted"
-          >
-            没有内容差异。
-          </p>
-        </template>
-        <p v-else class="tv-muted">有节点未返回文档数据，无法计算差异。</p>
-        <button class="tv-plain" @click="picked = []">清除勾选</button>
-      </div>
-
-      <div v-if="vsCurrent" class="tv-compare" aria-label="与当前版本对比">
-        <h3>与当前对比：{{ nodeLabel(vsCurrent) }} → 当前 v{{ doc.version }}</h3>
-        <template v-if="vsCurrent.data">
-          <div class="tv-chips">
-            <span
-              v-for="chip in diffChips(vsCurrent.data, doc)"
-              :key="chip.text"
-              class="tv-chip"
-              :class="chip.cls"
-              >{{ chip.text }}</span
-            >
-          </div>
-          <button
-            v-for="row in diffRows(vsCurrent.data, doc)"
-            :key="row.key"
-            class="tv-diffrow"
-            @click="row.shotId && emit('locate', row.shotId)"
-          >
-            <span class="tv-tag" :class="row.cls">{{ row.tag }}</span>
-            <span>
-              {{ row.title }}
-              <small v-for="v in row.values" :key="v.label">
-                {{ v.label }}：<s>{{ v.left || "（空）" }}</s> → {{ v.right || "（空）" }}
-              </small>
-            </span>
-          </button>
-        </template>
-        <p v-else class="tv-muted">该节点未返回文档数据，无法计算差异。</p>
-        <button class="tv-plain" @click="vsCurrentKey = ''">关闭对比</button>
+      <div v-if="compare" class="tv-compare" aria-label="版本对比">
+        <h3>{{ compare.label }}</h3>
+        <TeamDiffList
+          v-if="compare.older.data && compare.newer.data"
+          :older="compare.older.data"
+          :newer="compare.newer.data"
+          @locate="emit('locate', $event)"
+        />
+        <p v-else class="tv-muted">有版本未返回文档数据，无法计算差异。</p>
+        <button class="tv-plain" @click="compare = undefined">关闭对比</button>
       </div>
 
       <p v-if="loading" class="tv-muted">读取版本历史…</p>
@@ -765,82 +710,12 @@ function menuItems(n: VersionNode) {
           <p class="tv-desc">正在编辑的工作稿，点击回到当前版本。</p>
         </article>
 
-        <template v-for="entry in entries" :key="entry.type === 'group' ? 'g' + entry.day : nodeKey(entry.node)">
-          <div v-if="entry.type === 'group'" class="tv-group">
-            <button
-              class="tv-grouphead"
-              :aria-expanded="openGroups.has(entry.day)"
-              @click="toggleGroup(entry.day)"
-            >
-              <ChevronDown v-if="openGroups.has(entry.day)" :size="16" />
-              <ChevronRight v-else :size="16" />
-              {{ entry.label }}
-            </button>
-            <template v-if="openGroups.has(entry.day)">
-              <article
-                v-for="n in entry.kids"
-                :key="nodeKey(n)"
-                class="tv-node checkpoint"
-                :class="{ sel: selectedKey === nodeKey(n) }"
-                @click="viewNode(n)"
-              >
-                <input
-                  type="checkbox"
-                  class="tv-pick"
-                  :checked="picked.includes(nodeKey(n))"
-                  :aria-label="'勾选对比 ' + nodeLabel(n)"
-                  @click.stop="togglePick(n)"
-                />
-                <div class="tv-title">
-                  检查点
-                  <span class="tv-menuwrap">
-                    <button
-                      class="tv-plain"
-                      aria-label="检查点菜单"
-                      aria-haspopup="menu"
-                      :aria-expanded="menuKey === nodeKey(n)"
-                      @click.stop="menuKey = menuKey === nodeKey(n) ? '' : nodeKey(n)"
-                    >
-                      <Ellipsis :size="18" />
-                    </button>
-                    <span v-if="menuKey === nodeKey(n)" class="tv-menu" role="menu">
-                      <button
-                        v-for="item in menuItems(n)"
-                        :key="item.label"
-                        role="menuitem"
-                        :disabled="item.disabled"
-                        :title="item.reason || ''"
-                        :class="{ danger: item.danger }"
-                        @click.stop="item.action()"
-                      >
-                        {{ item.label }}
-                        <small v-if="item.disabled && item.reason">{{ item.reason }}</small>
-                      </button>
-                    </span>
-                  </span>
-                </div>
-                <p v-if="n.summary" class="tv-desc">{{ n.summary }}</p>
-                <p class="tv-meta">
-                  <span class="tv-av">{{ initial(n.authorName) }}</span>
-                  {{ n.authorName || "未记录" }} · {{ timeText(n) }}
-                </p>
-              </article>
-            </template>
-          </div>
-
+        <template v-for="entry in milestones.map((node) => ({ node }))" :key="nodeKey(entry.node)">
           <article
-            v-else
             class="tv-node milestone"
             :class="{ sel: selectedKey === nodeKey(entry.node) }"
             @click="viewNode(entry.node)"
           >
-            <input
-              type="checkbox"
-              class="tv-pick"
-              :checked="picked.includes(nodeKey(entry.node))"
-              :aria-label="'勾选对比 ' + nodeLabel(entry.node)"
-              @click.stop="togglePick(entry.node)"
-            />
             <div class="tv-title">
               v{{ entry.node.versionNo ?? entry.node.ref }}
               {{ entry.node.title || "未命名版本" }}
@@ -885,10 +760,50 @@ function menuItems(n: VersionNode) {
               <span class="tv-av">{{ initial(entry.node.authorName) }}</span>
               {{ entry.node.authorName || "未记录" }} · {{ timeText(entry.node) }}
             </p>
-            <div
-              v-if="entry.node.data && prevMilestone(entry.node)?.data"
-              class="tv-chips"
+            <p
+              v-if="statusLabel(entry.node.status) === '已批准'"
+              class="tv-trace ok"
             >
+              <template v-if="entry.node.approvedByName">
+                {{ entry.node.approvedByName }} 已批准
+                <template v-if="entry.node.approvedAt">
+                  · {{ stampText(entry.node.approvedAt) }}</template
+                >
+              </template>
+              <template v-else>已批准 · 批准人未记录（旧版本）</template>
+            </p>
+            <p
+              v-if="statusLabel(entry.node.status) === '已退回'"
+              class="tv-trace back"
+            >
+              <template v-if="entry.node.returnedByName">
+                {{ entry.node.returnedByName }} 已退回
+                <template v-if="entry.node.returnedAt">
+                  · {{ stampText(entry.node.returnedAt) }}</template
+                >
+              </template>
+              <template v-else>已退回 · 退回人未记录（旧版本）</template>
+              <template v-if="entry.node.returnOpinion">
+                「{{ entry.node.returnOpinion }}」</template
+              >
+            </p>
+            <div class="tv-chips">
+              <span
+                v-if="!prevMilestone(entry.node)"
+                class="tv-chip none"
+                title="第一个里程碑，没有上一版可对比"
+              >
+                首版，无对比
+              </span>
+              <span
+                v-else-if="!entry.node.data || !prevMilestone(entry.node)?.data"
+                class="tv-chip none"
+              >
+                上一版数据缺失，无对比
+              </span>
+              <template
+                v-if="entry.node.data && prevMilestone(entry.node)?.data"
+              >
               <button
                 v-for="chip in diffChips(
                   prevMilestone(entry.node)!.data!,
@@ -896,15 +811,15 @@ function menuItems(n: VersionNode) {
                 )"
                 :key="chip.text"
                 class="tv-chip"
-                :class="chip.cls"
+                :class="[chip.cls, { on: expandedDiff === nodeKey(entry.node) && diffTypeByNode[nodeKey(entry.node)] === chip.type }]"
                 :aria-expanded="expandedDiff === nodeKey(entry.node)"
-                @click.stop="
-                  expandedDiff =
-                    expandedDiff === nodeKey(entry.node) ? '' : nodeKey(entry.node)
-                "
+                :aria-pressed="diffTypeByNode[nodeKey(entry.node)] === chip.type"
+                :title="chip.type === 'none' ? '' : '展开清单只看这类修改，再点取消筛选'"
+                @click.stop="chipClick(entry.node, chip.type)"
               >
                 {{ chip.text }}
               </button>
+              </template>
             </div>
             <div
               v-if="
@@ -915,33 +830,14 @@ function menuItems(n: VersionNode) {
               class="tv-diffbox"
               @click.stop
             >
-              <h4>与上一里程碑的差异（点行定位镜头）</h4>
-              <button
-                v-for="row in diffRows(
-                  prevMilestone(entry.node)!.data!,
-                  entry.node.data,
-                )"
-                :key="row.key"
-                class="tv-diffrow"
-                @click="row.shotId && emit('locate', row.shotId)"
-              >
-                <span class="tv-tag" :class="row.cls">{{ row.tag }}</span>
-                <span>
-                  {{ row.title }}
-                  <small v-for="v in row.values" :key="v.label">
-                    {{ v.label }}：<s>{{ v.left || "（空）" }}</s> →
-                    {{ v.right || "（空）" }}
-                  </small>
-                </span>
-              </button>
-              <p
-                v-if="
-                  !diffRows(prevMilestone(entry.node)!.data!, entry.node.data).length
-                "
-                class="tv-muted"
-              >
-                没有内容差异。
-              </p>
+              <TeamDiffList
+                title="与上一里程碑的差异（点行定位镜头）"
+                :older="prevMilestone(entry.node)!.data!"
+                :newer="entry.node.data"
+                :type="diffTypeByNode[nodeKey(entry.node)] ?? ''"
+                @update:type="diffTypeByNode = { ...diffTypeByNode, [nodeKey(entry.node)]: $event }"
+                @locate="emit('locate', $event)"
+              />
             </div>
             <div class="tv-nodeactions" @click.stop>
               <button @click="viewNode(entry.node)">查看此版</button>
@@ -976,10 +872,82 @@ function menuItems(n: VersionNode) {
             </div>
           </article>
         </template>
-        <p v-if="!loading && !filtered.length" class="tv-muted">
-          没有符合筛选的版本节点。
+        <p v-if="!loading && !milestones.length" class="tv-muted">
+          还没有里程碑，保存到版本历史建第一版。
         </p>
       </div>
+
+      <section class="tv-checkpoints" aria-label="自动检查点">
+        <button
+          class="tv-cprow"
+          :aria-expanded="checkpointsOpen"
+          @click="checkpointsOpen = !checkpointsOpen"
+        >
+          <ChevronDown v-if="checkpointsOpen" :size="16" />
+          <ChevronRight v-else :size="16" />
+          自动保存已开启 · 恢复到某个时间点
+          <span class="tv-muted">（{{ checkpoints.length }} 个检查点）</span>
+        </button>
+        <template v-if="checkpointsOpen">
+          <p v-if="!checkpoints.length" class="tv-muted">
+            暂无检查点，有改动时每 15 分钟自动保存一个。
+          </p>
+          <div v-for="group in checkpointGroups" :key="group.day" class="tv-group">
+            <button
+              class="tv-grouphead"
+              :aria-expanded="openGroups.has(group.day)"
+              @click="toggleGroup(group.day)"
+            >
+              <ChevronDown v-if="openGroups.has(group.day)" :size="16" />
+              <ChevronRight v-else :size="16" />
+              {{ group.label }}
+            </button>
+            <template v-if="openGroups.has(group.day)">
+              <article
+                v-for="n in group.kids"
+                :key="nodeKey(n)"
+                class="tv-node checkpoint"
+                :class="{ sel: selectedKey === nodeKey(n) }"
+                @click="viewNode(n)"
+              >
+                <div class="tv-title">
+                  检查点
+                  <span class="tv-menuwrap">
+                    <button
+                      class="tv-plain"
+                      aria-label="检查点菜单"
+                      aria-haspopup="menu"
+                      :aria-expanded="menuKey === nodeKey(n)"
+                      @click.stop="menuKey = menuKey === nodeKey(n) ? '' : nodeKey(n)"
+                    >
+                      <Ellipsis :size="18" />
+                    </button>
+                    <span v-if="menuKey === nodeKey(n)" class="tv-menu" role="menu">
+                      <button
+                        v-for="item in menuItems(n)"
+                        :key="item.label"
+                        role="menuitem"
+                        :disabled="item.disabled"
+                        :title="item.reason || ''"
+                        :class="{ danger: item.danger }"
+                        @click.stop="item.action()"
+                      >
+                        {{ item.label }}
+                        <small v-if="item.disabled && item.reason">{{ item.reason }}</small>
+                      </button>
+                    </span>
+                  </span>
+                </div>
+                <p class="tv-desc">{{ checkpointSummary(n) }}</p>
+                <p class="tv-meta">
+                  <span class="tv-av">{{ initial(n.authorName) }}</span>
+                  {{ n.authorName || "未记录" }} · {{ timeText(n) }}
+                </p>
+              </article>
+            </template>
+          </div>
+        </template>
+      </section>
 
       <section class="tv-comments" aria-label="评论跨版">
         <h3>评论跨版 · v{{ currentVersionNo }} 及以前（{{ commentRows.length }}）</h3>
@@ -1051,16 +1019,12 @@ function menuItems(n: VersionNode) {
             <div class="tv-checkitem">
               <b>与上一批准版的差异</b>
               <template v-if="approvePrev?.data && dialog.node.data">
-                <div class="tv-chips">
-                  <span
-                    v-for="chip in diffChips(approvePrev.data, dialog.node.data)"
-                    :key="chip.text"
-                    class="tv-chip"
-                    :class="chip.cls"
-                    >{{ chip.text }}</span
-                  >
-                </div>
-                <small>上一批准版：{{ nodeLabel(approvePrev) }}</small>
+                <TeamDiffList
+                  :older="approvePrev.data"
+                  :newer="dialog.node.data"
+                  @locate="dialog = undefined; emit('locate', $event)"
+                />
+                <small>上一批准版：{{ nodeLabel(approvePrev) }}（点差异行定位镜头并关闭检查单）</small>
               </template>
               <small v-else>没有上一批准版，或节点未返回数据，无法计算差异摘要。</small>
             </div>
@@ -1148,8 +1112,9 @@ function menuItems(n: VersionNode) {
 <style scoped>
 /* 方案2：面板 in-flow 占右侧固定宽，网格区域让位，不再浮层遮挡镜头。 */
 .tv-drawer {
-  flex: none;
-  width: 380px;
+  flex: 0 1 380px;
+  width: min(380px, 100vw);
+  max-width: 100vw;
   min-width: 0;
   height: 100%;
   overflow-y: auto;
@@ -1165,10 +1130,10 @@ function menuItems(n: VersionNode) {
   border-left: 1px solid rgba(36, 36, 35, 0.12);
   animation: tv-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.tv-drawer > * { min-width: 320px; }
+.tv-drawer > * { min-width: 0; max-width: 100%; }
 @keyframes tv-in {
   from { width: 0; opacity: 0; }
-  to { width: 380px; opacity: 1; }
+  to { width: min(380px, 100vw); opacity: 1; }
 }
 @media (max-width: 640px) {
   /* 窄屏全宽覆盖，关闭按钮在面板头部保持明显。 */
@@ -1189,10 +1154,14 @@ function menuItems(n: VersionNode) {
 .tv-dialog *,
 .tv-toast { box-sizing: border-box; }
 .tv-head { display: flex; gap: 10px; align-items: flex-start; }
+.tv-head > div { min-width: 0; }
+.tv-head p { overflow-wrap: anywhere; }
 .tv-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .tv-head p { margin: 4px 0 0; font-size: 13px; color: #5f625c; }
 .tv-drawer button,
 .tv-dialog button {
+  max-width: 100%;
+  white-space: normal;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1245,10 +1214,6 @@ function menuItems(n: VersionNode) {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.tv-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.tv-filters button { border-radius: 999px; padding: 5px 12px; }
-.tv-filters button.on { background: #315bdb; border-color: #315bdb; color: #fff; }
-.tv-filters select,
 .tv-dialog select {
   font: inherit;
   font-size: 13px;
@@ -1260,6 +1225,8 @@ function menuItems(n: VersionNode) {
 }
 .tv-muted { color: #5f625c; font-size: 13px; }
 .tv-compare {
+  min-width: 0;
+  max-width: 100%;
   background: #edf2ff;
   border: 1px solid rgba(49, 91, 219, 0.35);
   border-radius: 12px;
@@ -1267,14 +1234,17 @@ function menuItems(n: VersionNode) {
   margin-bottom: 12px;
 }
 .tv-compare h3 { margin: 0 0 8px; font-size: 15px; color: #315bdb; }
-.tv-timeline { display: grid; gap: 4px; }
+.tv-timeline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; max-width: 100%; }
 .tv-node {
   position: relative;
   padding: 12px 38px 12px 30px;
   border-radius: 12px;
   border: 1px solid transparent;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
 }
+.tv-timeline > *, .tv-node > * { min-width: 0; max-width: 100%; }
 .tv-node:hover { background: rgba(255, 255, 255, 0.75); }
 .tv-node.sel {
   background: #fff;
@@ -1349,15 +1319,6 @@ function menuItems(n: VersionNode) {
 .tv-pill.ok { background: #e7f4ec; color: #1d7a4c; }
 .tv-pill.back { background: #fdecea; color: #b3382e; }
 .tv-pill.lock { background: #eceee9; color: #5f625c; }
-.tv-pick {
-  position: absolute;
-  right: 10px;
-  top: 14px;
-  width: 18px;
-  height: 18px;
-  accent-color: #315bdb;
-  cursor: pointer;
-}
 .tv-grouphead {
   width: 100%;
   display: flex;
@@ -1397,6 +1358,12 @@ function menuItems(n: VersionNode) {
 .tv-menu button small { display: block; font-size: 13px; color: #5f625c; margin-top: 2px; }
 .tv-menu button.danger { color: #b3382e; }
 .tv-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.tv-trace { margin: 6px 0 0; font-size: 13px; line-height: 1.5; }
+.tv-trace.ok { color: #1a7f4b; }
+.tv-trace.back { color: #b3261e; }
+.tv-chip.none { opacity: .65; }
+.tv-chip.on { background: #315bdb; border-color: #315bdb; color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+.tv-chip.move { background: #e8f0ee; color: #1d6a5c; }
 .tv-chip {
   font-size: 13px;
   font-weight: 600;
@@ -1412,6 +1379,8 @@ button.tv-chip { padding: 2px 9px; }
 .tv-chip.pic { background: #f3eafd; color: #6b3fa0; }
 .tv-chip.dur { background: #fdf3e0; color: #925715; }
 .tv-diffbox {
+  min-width: 0;
+  max-width: 100%;
   margin-top: 10px;
   background: #fff;
   border: 1px solid rgba(49, 91, 219, 0.3);
@@ -1432,6 +1401,8 @@ button.tv-chip { padding: 2px 9px; }
   border-radius: 8px;
   font-weight: 500;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 .tv-diffrow:hover { background: #edf2ff !important; }
 .tv-diffrow > span { min-width: 0; overflow-wrap: anywhere; }
@@ -1459,9 +1430,13 @@ button.tv-chip { padding: 2px 9px; }
   align-items: center;
   margin-top: 10px;
 }
+.tv-checkpoints { margin-top: 16px; border-top: 1px solid #e3e6df; padding-top: 12px; }
+.tv-cprow { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; font-size: 15px; padding: 8px 4px; }
 .tv-comments { margin-top: 18px; border-top: 1px solid rgba(36, 36, 35, 0.12); padding-top: 12px; }
 .tv-comments h3 { margin: 0 0 10px; font-size: 15px; }
 .tv-comment {
+  min-width: 0;
+  max-width: 100%;
   background: #edf2ff;
   border-radius: 12px;
   padding: 10px 12px;
@@ -1529,7 +1504,7 @@ button.tv-chip { padding: 2px 9px; }
   flex-wrap: wrap;
   margin-top: 18px;
 }
-.tv-checklist { display: grid; gap: 10px; margin-top: 10px; }
+.tv-checklist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 10px; }
 .tv-checkitem {
   background: #f7f8f5;
   border: 1px solid rgba(36, 36, 35, 0.12);
@@ -1542,7 +1517,7 @@ button.tv-chip { padding: 2px 9px; }
 .tv-checkitem.warn { background: #fdf3e0; border-color: rgba(146, 87, 21, 0.4); }
 .tv-checkitem small { color: #5f625c; font-size: 13px; }
 .tv-num { font-size: 15px; font-weight: 700; }
-.tv-linkbox { display: grid; gap: 8px; margin-top: 14px; }
+.tv-linkbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 14px; }
 .tv-linkbox input { color: #315bdb; font-weight: 600; }
 .tv-toast {
   position: fixed;

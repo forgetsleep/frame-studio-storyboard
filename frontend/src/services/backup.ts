@@ -66,6 +66,7 @@ export async function collect(d: State, parent: string) {
     for (const s of a.shots) {
       s.attachments?.forEach((x) => include(x.key));
       if(s.narration)include(s.narration.key);
+      s.narrationTakes?.forEach(take => include(take.key));
       s.images.forEach(include);
       include(s.reference);
       Object.values(s.mentions || {}).forEach(include);
@@ -93,6 +94,7 @@ function remap(pack: Package, key: (k: string) => string) {
       );
       if (s.reference) s.reference = key(s.reference);
       if (s.narration) s.narration.key = key(s.narration.key);
+      s.narrationTakes?.forEach(take => { take.key = key(take.key); });
     });
     a.tracks?.forEach((t) => (t.key = key(t.key)));
   }
@@ -231,8 +233,13 @@ export function unpack(bytes: Uint8Array) {
         throw Error("音轨参数无效");
     }
     for (const s of doc.shots) {
-      if(s.narration && (typeof s.narration.key!=="string" || !Number.isFinite(s.narration.duration) || s.narration.duration<=0 || s.narration.duration>125 || typeof s.narration.text!=="string"))
-        throw Error("镜头旁白无效");
+      if (s.narrationTakes !== undefined && !Array.isArray(s.narrationTakes))
+        throw Error("镜头录音列表无效");
+      for (const take of [...(s.narrationTakes || []), ...(s.narration ? [s.narration] : [])]) {
+        if (!take || typeof take.key !== "string" || !take.key || !Number.isFinite(take.duration) ||
+            take.duration <= 0 || take.duration > 125 || typeof take.text !== "string")
+          throw Error("镜头旁白无效");
+      }
       if (
         !Array.isArray(s.images) ||
         !Array.isArray(s.comments) ||

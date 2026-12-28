@@ -17,16 +17,13 @@ import {
   Lock,
   Unlock,
 } from "lucide-vue-next";
-import { useDiscussion } from "../../review/useDiscussion";
-const { counts } = useDiscussion();
 import { team } from "../../api/spaces";
 import ShotNarration from "../timeline/ShotNarration.vue";
-import CommentBadge from "../../review/CommentBadge.vue";
-const emit = defineEmits<{ review: [id: string] }>();
+const emit = defineEmits<{ diffShot: [id: string]; diffHover: [id: string]; commentShot: [id: string] }>();
 import { fields, type Shot, type Doc } from "../../service";
 import { src } from "../../storage/media";
 import { useStudio } from "../../store";
-const { doc: a } = defineProps<{
+const props = defineProps<{
   doc: Doc;
   table: boolean;
   notes: boolean;
@@ -42,6 +39,12 @@ const { doc: a } = defineProps<{
   remove: (ids: string[]) => void;
   save: () => void;
   move: (i: number, delta: number) => void;
+  /** 团队修正版：差异标记与未解决评论标记（编辑模式只读，不跳审阅）。 */
+  changedIds?: Set<string>;
+  diffSummary?: Map<string, string>;
+  showDiff?: boolean;
+  showComments?: boolean;
+  unresolved?: Map<string, number>;
 }>();
 const panel = defineModel<number>("panel", { required: true });
 const chosen = defineModel<string[]>("chosen", { required: true });
@@ -49,6 +52,7 @@ const selection = defineModel<boolean>("selection", { required: true });
 const more = defineModel<string>("more", { required: true });
 const drag = defineModel<string>("drag", { required: true });
 const editing = defineModel<string>("editing", { required: true });
+const a = props.doc;
 const store = useStudio(),
   over = ref(-1),
   shots = computed(() => a.shots);
@@ -126,8 +130,8 @@ const img = (s: Shot) => s.images[s.rev];
             <Maximize />画面设计
           </button>
           <span class="shotStatus" :class="{done:s.status==='已完成',review:s.status==='审阅中',working:s.status==='制作中'}">{{s.status || "草稿"}}</span>
-          <span class="shotNumber" aria-hidden="true">{{ i + 1 }}</span>
-          <CommentBadge v-if="collaborative" :id="s.id" @click.stop="emit('review', s.id)" />
+          <button v-if="props.showDiff && props.changedIds?.has(s.id)" class="diffDot" :aria-label="'镜头 '+(i+1)+' 本轮修改：'+(props.diffSummary?.get(s.id)||'内容修改')+'，看差异'" @mouseenter="emit('diffHover', s.id)" @mouseleave="emit('diffHover', '')" @focus="emit('diffHover', s.id)" @blur="emit('diffHover', '')" @click.stop="emit('diffShot', s.id)"></button>
+          <button v-if="collaborative && props.showComments && props.unresolved?.get(s.id)" class="noteMark" :aria-label="'镜头 '+(i+1)+' 有 '+props.unresolved.get(s.id)+' 条未解决评论，只读查看'" @click.stop="emit('commentShot', s.id)"><MessageCircle :size="14" />{{ props.unresolved.get(s.id) }}</button>
           <div :class="['hover', { show: selection || more === s.id }]">
             <input
               v-if="!locked"
@@ -142,13 +146,7 @@ const img = (s: Shot) => s.images[s.rev];
               "
             >
               <Ellipsis /></button
-            ><button
-              v-if="collaborative && !counts.get(s.id)"
-              title="进入镜头审阅"
-              @click.stop="emit('review', s.id)"
-            >
-              <MessageCircle />
-            </button>
+>
           </div>
           <div v-if="more === s.id" class="popup">
             <button @click="focus(s)"><Maximize />聚焦</button
@@ -194,7 +192,7 @@ const img = (s: Shot) => s.images[s.rev];
             >
           </div>
         </div>
-        <ShotNarration v-if="!team" :doc="a" :shot="s" :locked="locked"/>
+        <ShotNarration :doc="a" :shot="s" :locked="locked"/>
         <div v-if="!table" class="row revision">
 <template v-if="revisions || s.images.length>1"><button
             title="上一图片修订"
@@ -303,7 +301,8 @@ const img = (s: Shot) => s.images[s.rev];
 
 <style scoped>
 .frame{position:relative}
-.shotStatus{position:absolute;top:10px;left:44px;border-radius:12px;padding:3px 9px;font-size:12px;background:#e7e8eb;color:#46505e;pointer-events:none}
+.shotStatus{position:absolute;top:10px;right:10px;z-index:2;border-radius:12px;padding:3px 9px;font-size:12px;background:#e7e8eb;color:#46505e;pointer-events:none;transition:opacity 160ms ease}
+.pic:hover .shotStatus{opacity:0}
 .shotStatus.done{background:#daf1df;color:#236e39}.shotStatus.review{background:#fff0c8;color:#865500}.shotStatus.working{background:#dcecff;color:#22568e}
 /* 镜头间插入：hover 间隙撑开成圆角柱子（参考 Boords，Julian 2026-12-27 验收）。 */
 .frame{transition:margin-right 320ms cubic-bezier(0.22,1,0.36,1)}
@@ -340,6 +339,12 @@ const img = (s: Shot) => s.images[s.rev];
 </style>
 
 <style scoped>
-.shotNumber{position:absolute;left:8px;top:8px;z-index:2;min-width:26px;height:26px;padding:0 7px;display:grid;place-items:center;border-radius:999px;background:rgba(22,22,23,.78);color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;pointer-events:none}
-.frame.selected .shotNumber{background:var(--accent,#315bdb)}
+/* 左上角只留差异橙点（Julian 2026-12-27：删镜头数字徽标，镜头号在下方标题已有）；状态标签在右上角。28px 命中区内 12px 橙点。 */
+.pic .diffDot{position:absolute;left:4px;top:4px;z-index:3;width:28px;height:28px;min-height:0;padding:0;border:0;border-radius:50%;background:transparent;cursor:pointer}
+.pic .diffDot::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid #fff;border-radius:50%;background:#d97b2f;box-shadow:0 1px 4px rgba(22,22,23,.35);transition:transform .15s ease,background .15s ease}
+.pic .diffDot:hover::after{background:#b85c14;transform:translate(-50%,-50%) scale(1.25)}
+@media (prefers-reduced-motion:reduce){.pic .diffDot::after{transition:none}}
+.pic .diffDot:focus-visible,.pic .noteMark:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.pic .noteMark{position:absolute;left:8px;bottom:8px;z-index:3;display:inline-flex;align-items:center;gap:5px;background:rgba(22,22,23,.82);color:#fff;font-size:12px;font-weight:700;border:0;border-radius:999px;padding:5px 10px;min-height:28px;cursor:pointer;font-variant-numeric:tabular-nums}
+.pic .noteMark:hover{background:#161617}
 </style>

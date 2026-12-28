@@ -786,7 +786,7 @@ header .title {
   background: #e2eddf;
 }
 .panel {
-  width: 420px;
+  width: min(420px, 92vw);
   padding: 20px;
   overflow: auto;
   border-left: 1px solid var(--line);
@@ -1480,26 +1480,7 @@ header .title {
     font-size: 10px;
   }
 }
-.sync-state {
-  position: fixed;
-  bottom: 6px;
-  left: 6px;
-  z-index: 110;
-  display: flex;
-  align-items: center;
-  padding: 3px 8px;
-  color: #52524d;
-  background: #f1f1ed;
-  border-radius: 6px;
-  max-width: calc(100vw - 12px);
-  font-size: 11px;
-  pointer-events: none;
-}
-.sync-state.failed {
-  background: #fff1eb;
-  color: #9b351b;
-  pointer-events: auto;
-}
+/* 保存状态统一 SaveStatusPill 组件（样式在组件内写死，首页固定顶栏常显）。 */
 .pic .hover input {bottom:0;right:0}
 @media(pointer:coarse){.pic .hover{display:block}}
 /* 让审阅时的键盘焦点留在审阅界面。 */
@@ -1526,11 +1507,7 @@ header .title {
 /* 10.3：分镜当前镜头、保存状态与素材/图层语义 */
 .boardContext{display:inline-flex;align-items:center;gap:7px;min-width:0;padding:4px 8px;border:1px solid var(--line);border-radius:999px;background:#fbfbf8;color:#5f625c;font-size:12px;white-space:nowrap}
 .boardContext b{color:#242423}
-.boardContext>span:not(.boardSave){max-width:180px;overflow:hidden;text-overflow:ellipsis}
-.boardSave{color:#1d7a4c;font-weight:650}
-.boardSave.pending{color:#925715}
-.boardSave.failed{color:#b43b30}
-.boardSaveRetry{min-height:24px;padding:2px 8px;border:1px solid #e3b3ae;color:#b43b30;background:#fff}
+.boardContext>span{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .shotContextBar{display:flex;align-items:center;gap:8px;padding:8px 20px;border-bottom:1px solid var(--line);background:#fbfbf8;font-size:12px;color:#62655f;overflow-x:auto;flex:none}
 .shotContextBar strong{color:#242423;white-space:nowrap}
 .shotContextBar>span{white-space:nowrap}
@@ -1539,7 +1516,7 @@ header .title {
 .focusContext{display:block;margin-top:6px;color:#62655f}
 @media(max-width:760px){
   .boardContext{order:3;max-width:100%}
-  .boardContext>span:not(.boardSave){display:none}
+  .boardContext>span{display:none}
   .shotContextBar{padding:7px 10px}
   .shotContextBar>span:not(.grow){display:none}
 }

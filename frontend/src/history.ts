@@ -12,6 +12,11 @@ export type Snapshot = {
   authorName?: string;
   imported?: boolean;
   restoredFrom?: number;
+  approvedByName?: string;
+  approvedAt?: number;
+  returnedByName?: string;
+  returnedAt?: number;
+  returnOpinion?: string;
   backupVersion?: number;
 };
 function openHistory(): Promise<IDBDatabase> {

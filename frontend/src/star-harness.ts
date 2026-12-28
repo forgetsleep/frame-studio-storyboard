@@ -1,0 +1,15 @@
+import "./style.css";
+import "./workspace.css";
+import { createApp, h, reactive } from "vue";
+import { createPinia } from "pinia";
+import { createRouter, createMemoryHistory } from "vue-router";
+import StudioHub from "./components/workspace/StudioHub.vue";
+import ModelCenter from "./components/ai/ModelCenter.vue";
+import { user } from "./api/auth";
+import { initial } from "./service";
+const data = reactive(initial());
+localStorage.setItem("huijing2", JSON.stringify(data));
+const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div/>" } }] });
+user.value = { id: "me", username: "julian", displayName: "Julian", role: "MANAGER" };
+const ai = new URLSearchParams(location.search).has("ai");
+createApp({ render: () => ai ? h(ModelCenter) : h(StudioHub, { projects: data.projects, view: "home" }) }).use(createPinia()).use(router).mount("#app");

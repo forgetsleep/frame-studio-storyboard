@@ -108,6 +108,11 @@ public class FrameInbox {
     var notes = new HashMap<String,ReviewComment>();
     comments.findAllById(ids).forEach(c -> notes.put(c.id,c));
     for (var n : rows) {
+      if (n.kind != null && !n.kind.isBlank()) {
+        inbox.add(new Item(n.id, n.documentKey, n.title, n.shotId, "", n.actor, n.reason,
+            n.createdAt == null ? 0 : n.createdAt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), n.seen, n.preview));
+        continue;
+      }
       var c = notes.get(n.commentId);
       if (c == null) continue;
       var doc = boards.get(c.boardKey);

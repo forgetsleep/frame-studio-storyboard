@@ -26,7 +26,7 @@ public class FrameShotTask extends Base {
   /** 逗号分隔的账号 id，可空（待分派）。 */
   @Column(length = 512, nullable = false)
   public String assignees = "";
-  /** unassigned / doing / review / retake / done。 */
+  /** unassigned / todo / doing / review / retake / done（工作流六状态）。 */
   @Column(length = 16, nullable = false)
   public String status = "unassigned";
   /** yyyy-MM-dd，可空。 */
@@ -35,4 +35,7 @@ public class FrameShotTask extends Base {
   /** JSON 数组 [{author,text,at}]。 */
   @Column(columnDefinition = "longtext", nullable = false)
   public String comments = "[]";
+  /** 提交历史 JSON [{kind,by,at,version,text}]，提交锚里程碑版本不自动建版。 */
+  @Column(columnDefinition = "longtext", nullable = false)
+  public String history = "[]";
 }

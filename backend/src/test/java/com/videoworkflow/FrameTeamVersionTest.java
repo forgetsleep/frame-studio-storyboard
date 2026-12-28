@@ -150,6 +150,8 @@ class FrameTeamVersionTest {
       var approved = postTeam(team, DOC + "/milestones/1/approve", null, 200);
       assertEquals("已批准", approved.path("status").asText());
       assertTrue(approved.path("locked").asBoolean());
+      assertFalse(approved.path("approvedByName").asText().isBlank());
+      assertTrue(approved.path("approvedAt").asLong() > 0);
       assertEquals("已完成", docField(team, "status"));
 
       // 退回必填意见（管理员可退回），doc 状态同步要求修改。
@@ -160,7 +162,16 @@ class FrameTeamVersionTest {
       assertEquals("已退回", returned.path("status").asText());
       assertFalse(returned.path("locked").asBoolean());
       assertTrue(returned.path("description").asText().contains("构图再推近一点"));
+      assertFalse(returned.path("returnedByName").asText().isBlank());
+      assertTrue(returned.path("returnedAt").asLong() > 0);
+      assertEquals("构图再推近一点", returned.path("returnOpinion").asText());
+      assertEquals("", returned.path("approvedByName").asText());
       assertEquals("要求修改", docField(team, "status"));
+      // 退回通知建版人（意见变待办，走 frame_notifications 通道）。
+      as("vermember");
+      var memberInbox = app.call(get("/api/frame/inbox"), null, 200).toString();
+      assertTrue(memberInbox.contains("被打回") || memberInbox.contains("构图再推近一点"),
+          "退回后建版人收件箱应有通知：" + memberInbox);
 
       // 成员提交审阅不建新版，doc 状态同步审阅中。
       as("vermember");
@@ -168,6 +179,10 @@ class FrameTeamVersionTest {
       assertEquals("待审阅", submitted.path("status").asText());
       assertEquals("审阅中", docField(team, "status"));
       assertEquals(1, countKind(timeline(team), "milestone"));
+      // 提交审阅通知所有者。
+      as("verowner");
+      var ownerInbox = app.call(get("/api/frame/inbox"), null, 200).toString();
+      assertTrue(ownerInbox.contains("待审阅"), "提交后所有者收件箱应有待审阅通知：" + ownerInbox);
 
       // 改里程碑信息：成员 403，管理员可。
       app.call(patch(DOC + "/milestones/1").header(HEADER, team),

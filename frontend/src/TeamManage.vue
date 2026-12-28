@@ -16,9 +16,8 @@ const tab = ref<"tasks" | "members">("tasks");
 </template>
 <style scoped>
 .teamManage { color: #242423; }
-.teamManage button { color: #242423; }
 .tabs { position: static; top: auto; z-index: auto; display: flex; gap: 6px; background: rgba(255,255,255,.72); backdrop-filter: blur(12px); border: 1px solid rgba(36,36,35,.08); border-radius: 999px; padding: 5px; margin: 0 0 14px; width: fit-content; max-width: 100%; }
 .tab { border: none; background: transparent; border-radius: 999px; padding: 8px 18px; font-size: 15px; cursor: pointer; min-height: 40px; color: #242423; transition: all .22s cubic-bezier(.22,1,.36,1); white-space: nowrap; }
-.tab.on { background: #242423; color: #fff; font-weight: 700; }
+.tab.on { background: #315bdb; color: #fff; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .teamManage * { transition: none !important; } }
 </style>

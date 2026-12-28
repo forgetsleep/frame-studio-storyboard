@@ -490,7 +490,7 @@ function onKey(e: KeyboardEvent) {
   background: #edf2ff !important;
 }
 .day.out {
-  color: #a8a89e;
+  color: #6f6f66;
 }
 .day.today {
   font-weight: 700;

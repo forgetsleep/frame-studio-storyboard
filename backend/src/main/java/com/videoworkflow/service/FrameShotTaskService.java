@@ -12,36 +12,41 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.springframework.http.HttpStatus.*;
 
 /**
- * 镜头×工种分工（2026-12-27 Julian 验收 Kitsu 矩阵，权限三档后端强制）：
- * 所有者分派+批准；管理员分派+退回不批准；成员不分派，只能推进自己任务
- * （制作中/提交待批准）与评论，他人格子只读。受限角色后端尚未接通，不在此伪装。
- * 只写 frame_shot_tasks，不改共享文档、不递增工作空间 revision。
+ * 团队分工工作流（2026-12-27 Julian 验收原型 team-workflow）：
+ * 状态是流程结果，没人手动拨：待分派→待开始（分派）→制作中（负责人编辑）
+ * →待审阅（提交，锚当前里程碑版本，不自动建版）→已完成（所有者通过）
+ * /已打回（所有者或管理员，意见必填锚版本）→修改自动制作中再提交。
+ * 已完成所有者可打回重做留记录。权限三档后端强制；受限角色未接通不伪装。
+ * 通知进现有 frame_notifications 通道（被分派/待审阅/被打回/已通过）。
  */
 @Service
 @Transactional
 public class FrameShotTaskService {
   static final Set<String> TYPES = Set.of("script", "board", "voice", "preview");
-  static final Set<String> STATUSES = Set.of("unassigned", "doing", "review", "retake", "done");
+  static final Set<String> STATUSES = Set.of("unassigned", "todo", "doing", "review", "retake", "done");
 
   private final SpaceAccess access;
   private final AuthService auth;
   private final WorkspaceMembers members;
   private final FrameShotTaskRepository tasks;
+  private final FrameNotifications notices;
   private final ObjectMapper json;
 
   FrameShotTaskService(SpaceAccess access, AuthService auth, WorkspaceMembers members,
-      FrameShotTaskRepository tasks, ObjectMapper json) {
+      FrameShotTaskRepository tasks, FrameNotifications notices, ObjectMapper json) {
     this.access = access;
     this.auth = auth;
     this.members = members;
     this.tasks = tasks;
+    this.notices = notices;
     this.json = json;
   }
 
   public record Cell(String docId, String shotId, String taskType) {}
   public record Input(String docId, String shotId, String taskType,
-      List<String> assignees, String status, String due, String comment) {}
-  public record Batch(List<Cell> cells, List<String> assignees) {}
+      List<String> assignees, String status, String due, String comment,
+      String action, String version, String title) {}
+  public record Batch(List<Cell> cells, List<String> assignees, String due) {}
 
   private FrameWorkspace teamSpace() {
     var space = access.current();
@@ -75,6 +80,11 @@ public class FrameShotTaskService {
       out.put("comments", json.readTree(t.comments));
     } catch (Exception e) {
       out.put("comments", List.of());
+    }
+    try {
+      out.put("history", json.readTree(t.history == null || t.history.isBlank() ? "[]" : t.history));
+    } catch (Exception e) {
+      out.put("history", List.of());
     }
     return out;
   }
@@ -132,6 +142,60 @@ public class FrameShotTaskService {
     }
   }
 
+  private void addHistory(FrameShotTask t, String kind, String actor, String version, String text) {
+    try {
+      ArrayNode arr = t.history == null || t.history.isBlank()
+          ? json.createArrayNode() : (ArrayNode) json.readTree(t.history);
+      var node = arr.addObject().put("kind", kind).put("by", actor)
+          .put("at", Instant.now().toString());
+      if (version != null && !version.isBlank()) node.put("version", version.strip());
+      if (text != null && !text.isBlank()) node.put("text", text.strip());
+      t.history = arr.toString();
+    } catch (Exception e) {
+      throw new ResponseStatusException(INTERNAL_SERVER_ERROR, "提交历史保存失败");
+    }
+  }
+
+  private String lastVersion(FrameShotTask t) {
+    try {
+      var arr = json.readTree(t.history == null || t.history.isBlank() ? "[]" : t.history);
+      for (int i = arr.size() - 1; i >= 0; i--)
+        if ("submit".equals(arr.get(i).path("kind").asText()))
+          return arr.get(i).path("version").asText("");
+    } catch (Exception ignored) { }
+    return "";
+  }
+
+  /** 通知进现有通道：kind 非空的任务通知由 FrameInbox.feed 直接透出。 */
+  private void notify(FrameWorkspace space, Collection<String> targets, String actor,
+      String kind, String reason, String title, String preview, FrameShotTask t) {
+    for (String id : new LinkedHashSet<>(targets)) {
+      if (id == null || id.equals(actor)) continue;
+      var member = access.member(space, id);
+      if (member == null) continue;
+      var row = new FrameNotification();
+      row.membershipId = member.id;
+      row.documentKey = t.docId;
+      row.commentId = "";
+      row.reason = reason;
+      row.kind = kind;
+      row.actor = auth.current().displayName;
+      row.title = title == null ? "" : title;
+      row.preview = preview == null ? "" : preview;
+      row.shotId = t.shotId;
+      row.taskType = t.taskType;
+      notices.save(row);
+    }
+  }
+
+  private List<String> managers(FrameWorkspace space) {
+    List<String> out = new ArrayList<>();
+    out.add(space.proprietor().id);
+    for (var row : members.findByWorkspaceOrderByCreatedAt(space))
+      if ("ADMIN".equals(row.permission) && !out.contains(row.account.id)) out.add(row.account.id);
+    return out;
+  }
+
   public Map<String,Object> upsert(Input in) {
     if (in == null) throw new ResponseStatusException(BAD_REQUEST, "请指定任务");
     var space = teamSpace();
@@ -141,38 +205,96 @@ public class FrameShotTaskService {
     var t = cell(space, in.docId(), in.shotId() == null ? "" : in.shotId(), in.taskType());
     List<String> current = t.assignees.isBlank() ? List.of() : List.of(t.assignees.split(","));
     boolean mine = current.contains(actor);
-    String status = in.status() == null ? t.status : in.status();
-    if (!STATUSES.contains(status))
-      throw new ResponseStatusException(BAD_REQUEST, "状态不正确");
     String due = in.due() == null ? t.due : in.due();
     if (!due.isEmpty() && !due.matches("\\d{4}-\\d{2}-\\d{2}"))
       throw new ResponseStatusException(BAD_REQUEST, "截止日期格式不正确");
     List<String> next = in.assignees() == null ? current : cleanAssignees(space, in.assignees());
+    boolean assignChanged = !next.equals(current);
+    boolean dueChanged = !due.equals(t.due);
+    String title = in.title() == null || in.title().isBlank() ? t.taskType : in.title().strip();
+    String version = in.version() == null ? "" : in.version().strip();
+    if (version.length() > 64) throw new ResponseStatusException(BAD_REQUEST, "版本标注太长");
 
-    if (manager) {
-      // 批准只有所有者；管理员可分派与退回。
-      if ("done".equals(status) && !"OWNER".equals(role))
-        throw new ResponseStatusException(FORBIDDEN, "只有所有者能批准");
-      if ("retake".equals(status) && !"retake".equals(t.status)
-          && (in.comment() == null || in.comment().isBlank()))
-        throw new ResponseStatusException(BAD_REQUEST, "退回必须写意见");
-    } else {
-      // 成员：不分派、不改截止、不批准不退回；只能推进自己任务并评论。
-      if (!next.equals(current) || !due.equals(t.due))
-        throw new ResponseStatusException(FORBIDDEN, "分派只有所有者和管理员能做");
-      if (!mine)
-        throw new ResponseStatusException(FORBIDDEN, "只能推进分派给自己的任务");
-      if (!Set.of("doing", "review").contains(status) && !status.equals(t.status))
-        throw new ResponseStatusException(FORBIDDEN, "成员只能改制作中或提交待批准");
+    // 动作：前端传 action；旧客户端只传 status 时按目标状态推导动作。
+    String action = in.action() == null ? "" : in.action().strip();
+    if (action.isEmpty() && in.status() != null && !in.status().equals(t.status)) {
+      action = switch (in.status()) {
+        case "doing" -> "edit";
+        case "review" -> "submit";
+        case "done" -> "approve";
+        case "retake" -> "done".equals(t.status) ? "reopen" : "retake";
+        default -> "";
+      };
     }
-    t.assignees = String.join(",", next);
-    // 指派后自动制作中；取消光负责人回待分派（已完成/退回不自动改）。
-    if (manager && in.assignees() != null) {
-      if (!next.isEmpty() && "unassigned".equals(status)) status = "doing";
-      if (next.isEmpty() && "doing".equals(status)) status = "unassigned";
+
+    if (!manager && (assignChanged || dueChanged))
+      throw new ResponseStatusException(FORBIDDEN, "分派只有所有者和管理员能做");
+    if (!manager && !mine && (!action.isEmpty() || (in.comment() != null && !in.comment().isBlank())))
+      throw new ResponseStatusException(FORBIDDEN, "只能推进分派给自己的任务");
+
+    List<String> newlyAssigned = next.stream().filter(id -> !current.contains(id)).toList();
+    if (assignChanged) {
+      t.assignees = String.join(",", next);
+      if (!next.isEmpty() && "unassigned".equals(t.status)) t.status = "todo";
+      if (next.isEmpty() && Set.of("todo", "doing").contains(t.status)) t.status = "unassigned";
+      addHistory(t, "assign", actor, "", String.join(",", next));
+      notify(space, newlyAssigned, actor, "assign", "被分派", title, "你被分派了新任务，待开始", t);
     }
-    t.status = status;
     t.due = due;
+
+    switch (action) {
+      case "" -> { }
+      case "edit" -> {
+        if (!mine) throw new ResponseStatusException(FORBIDDEN, "只有负责人能开始编辑");
+        if (!Set.of("todo", "retake").contains(t.status))
+          throw new ResponseStatusException(BAD_REQUEST, "当前状态不能开始编辑");
+        t.status = "doing";
+        addHistory(t, "edit", actor, lastVersion(t), "");
+      }
+      case "submit" -> {
+        if (!mine) throw new ResponseStatusException(FORBIDDEN, "只有负责人能提交审阅");
+        if (!"doing".equals(t.status))
+          throw new ResponseStatusException(BAD_REQUEST, "制作中才能提交审阅");
+        t.status = "review";
+        // 提交不自动建版：只锚当前里程碑版本标注（Julian 原裁决）。
+        addHistory(t, "submit", actor, version, "");
+        notify(space, managers(space), actor, "review", "待审阅", title,
+            "提交待审阅" + (version.isEmpty() ? "" : "（锚 " + version + "）"), t);
+      }
+      case "approve" -> {
+        if (!"OWNER".equals(role))
+          throw new ResponseStatusException(FORBIDDEN, "只有所有者能通过");
+        if (!"review".equals(t.status))
+          throw new ResponseStatusException(BAD_REQUEST, "待审阅才能通过");
+        t.status = "done";
+        addHistory(t, "approve", actor, lastVersion(t), "");
+        notify(space, next, actor, "approve", "已通过", title, "已通过", t);
+      }
+      case "retake" -> {
+        if (!manager) throw new ResponseStatusException(FORBIDDEN, "只有所有者和管理员能打回");
+        if (!"review".equals(t.status))
+          throw new ResponseStatusException(BAD_REQUEST, "待审阅才能打回");
+        if (in.comment() == null || in.comment().isBlank())
+          throw new ResponseStatusException(BAD_REQUEST, "打回必须写意见");
+        t.status = "retake";
+        addHistory(t, "retake", actor, lastVersion(t), in.comment());
+        notify(space, next, actor, "retake", "被打回", title, in.comment().strip(), t);
+      }
+      case "reopen" -> {
+        if (!"OWNER".equals(role))
+          throw new ResponseStatusException(FORBIDDEN, "只有所有者能打回重做");
+        if (!"done".equals(t.status))
+          throw new ResponseStatusException(BAD_REQUEST, "已完成才能打回重做");
+        if (in.comment() == null || in.comment().isBlank())
+          throw new ResponseStatusException(BAD_REQUEST, "打回重做必须写意见");
+        t.status = "retake";
+        addHistory(t, "reopen", actor, lastVersion(t), in.comment());
+        notify(space, next, actor, "retake", "被打回", title, in.comment().strip(), t);
+      }
+      default -> throw new ResponseStatusException(BAD_REQUEST, "动作不正确");
+    }
+    if (in.status() != null && !STATUSES.contains(in.status()))
+      throw new ResponseStatusException(BAD_REQUEST, "状态不正确");
     appendComment(t, actor, in.comment());
     return view(tasks.save(t));
   }
@@ -184,15 +306,25 @@ public class FrameShotTaskService {
     String role = role(space);
     if (!"OWNER".equals(role) && !"ADMIN".equals(role))
       throw new ResponseStatusException(FORBIDDEN, "分派只有所有者和管理员能做");
+    if (in.due() != null && !in.due().isEmpty() && !in.due().matches("\\d{4}-\\d{2}-\\d{2}"))
+      throw new ResponseStatusException(BAD_REQUEST, "截止日期格式不正确");
+    String actor = auth.current().id;
     List<String> next = cleanAssignees(space, in.assignees());
     List<Map<String,Object>> out = new ArrayList<>();
     for (var c : in.cells()) {
       var t = cell(space, c.docId(), c.shotId() == null ? "" : c.shotId(), c.taskType());
-      t.assignees = String.join(",", next);
-      if (!next.isEmpty() && "unassigned".equals(t.status)) t.status = "doing";
-      if (next.isEmpty() && "doing".equals(t.status)) t.status = "unassigned";
+      List<String> current = t.assignees.isBlank() ? List.of() : List.of(t.assignees.split(","));
+      List<String> merged = new ArrayList<>(current);
+      for (String id : next) if (!merged.contains(id)) merged.add(id);
+      t.assignees = String.join(",", merged);
+      if (in.due() != null) t.due = in.due();
+      if (!merged.isEmpty() && "unassigned".equals(t.status)) t.status = "todo";
+      addHistory(t, "assign", actor, "", String.join(",", merged));
+      notify(space, next.stream().filter(id -> !current.contains(id)).toList(), actor,
+          "assign", "被分派", t.taskType, "你被分派了新任务，待开始", t);
       out.add(view(tasks.save(t)));
     }
     return Map.of("tasks", out);
   }
+
 }

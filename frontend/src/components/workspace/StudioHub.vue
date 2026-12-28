@@ -12,13 +12,15 @@ import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
   ArrowRight, List, LayoutGrid, Columns3, Folder, Clock3, Film,
-  MessageSquare, ChevronRight, ChevronDown, PanelsTopLeft, FileText, Plus,
+  MessageSquare, ChevronRight, ChevronDown, PanelsTopLeft, FileText, Plus, Star,
 } from "lucide-vue-next";
 import { team, roster, active } from "../../api/spaces";
 import { user } from "../../api/auth";
 import { rights, maySetStatus, type Project } from "../../api/projectRoles";
 import { useProjectCards, coverFallback } from "./projectCards";
-import { statuses, type Doc } from "../../service";
+import { statuses, statusTone, type Doc } from "../../service";
+import { isStarred, toggleStar } from "../../api/stars";
+import DesignSelect from "../ui/DesignSelect.vue";
 import { useStudio } from "../../store";
 import { src } from "../../storage/media";
 import { totals } from "../../review/useDiscussion";
@@ -202,7 +204,7 @@ function setStatus(doc: Doc, status: string) {
               <span>{{ c.p.platform || "绘镜项目" }}</span><strong>{{ c.p.name }}</strong>
               <small>{{ c.shots }} 镜 · {{ c.status }}</small>
             </div>
-            <span class="coverTag"><Folder />项目</span><span v-if="c.p.seconds" class="duration9">{{ c.p.seconds }} 秒</span>
+            <span class="coverTag"><Folder />项目</span><button type="button" class="coverStar" :class="{ on: isStarred(c.p) }" :aria-pressed="isStarred(c.p)" :aria-label="(isStarred(c.p) ? '取消星标 ' : '加入星标 ') + c.p.name" :title="isStarred(c.p) ? '取消星标' : '加入星标'" @click.stop="toggleStar(c.p)"><Star :size="17" :fill="isStarred(c.p) ? '#e8b34b' : 'none'" :color="isStarred(c.p) ? '#e8b34b' : '#3c3c38'" /></button><span v-if="c.p.seconds" class="duration9">{{ c.p.seconds }} 秒</span>
           </div>
           <div class="info">
             <h3><Folder />{{ c.p.name }}</h3>
@@ -242,7 +244,7 @@ function setStatus(doc: Doc, status: string) {
             <component :is="v === '网格' ? LayoutGrid : v === '看板' ? Columns3 : List" />{{ v }}
           </button>
         </div>
-        <Transfer /><select v-model="sort" aria-label="合集排序"><option>最近更新</option><option>名称</option></select>
+        <Transfer /><DesignSelect v-model="sort" label="合集排序" align="right" :options="[{ value: '最近更新', label: '最近更新' }, { value: '名称', label: '名称' }]" />
       </div>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
@@ -252,7 +254,7 @@ function setStatus(doc: Doc, status: string) {
           <div class="cover9 docCover">
             <img draggable="false" v-if="cover(d)" :src="cover(d)" alt="" />
             <div v-else-if="d.type === '脚本'" class="scriptPreview"><strong>{{ d.name }}</strong><p>{{ d.body || d.visual || "空白脚本" }}</p></div>
-            <PanelsTopLeft v-else class="coverIcon" />
+            <PanelsTopLeft v-else class="coverIcon" /><button v-if="projectOf(d.parent)" type="button" class="coverStar" :class="{ on: isStarred(projectOf(d.parent)!) }" :aria-pressed="isStarred(projectOf(d.parent)!)" :aria-label="(isStarred(projectOf(d.parent)!) ? '取消星标 ' : '加入星标 ') + projectOf(d.parent)!.name" :title="isStarred(projectOf(d.parent)!) ? '取消星标' : '加入星标'" @click.stop="toggleStar(projectOf(d.parent)!)"><Star :size="17" :fill="isStarred(projectOf(d.parent)!) ? '#e8b34b' : 'none'" :color="isStarred(projectOf(d.parent)!) ? '#e8b34b' : '#3c3c38'" /></button>
           </div>
           <div class="info">
             <h3>{{ d.name }}</h3>
@@ -261,11 +263,10 @@ function setStatus(doc: Doc, status: string) {
             </div>
             <div class="meta">
               <small><Clock3 />{{ ago(d.time) }}更新 · <MessageSquare />{{ commentCount(d) }}</small>
-              <select class="pillSel" :class="statusClass(d.status)" :aria-label="d.name + ' 状态'" :value="d.status"
+              <DesignSelect pill align="right" :label="d.name + ' 状态'" :model-value="d.status"
                 :disabled="!rights(projectOf(d.parent)).edit && !rights(projectOf(d.parent)).approve"
-                @click.stop @change="setStatus(d, ($event.target as HTMLSelectElement).value)">
-                <option v-for="s in statuses" :key="s" :disabled="!maySetStatus(projectOf(d.parent), s)">{{ s }}</option>
-              </select>
+                :options="statuses.map((s) => ({ value: s, label: s, dot: statusTone[s].dot, toneBg: statusTone[s].bg, toneColor: statusTone[s].color, disabled: !maySetStatus(projectOf(d.parent), s) }))"
+                @change="setStatus(d, String($event))" />
             </div>
           </div>
         </article>
@@ -414,7 +415,7 @@ function setStatus(doc: Doc, status: string) {
 .meta small svg{width:14px;height:14px;flex:none}
 .heading{margin:28px 0 16px}
 @media(prefers-reduced-motion:reduce){.cards article,.shelf article{transition:none}.cards article:hover,.shelf article:hover{transform:none}}
-/* 2026-12-27 首页修复：卡片/工具栏字号颜色逐个写死，不靠继承；项目卡星标删除（星标只在项目页标题旁） */
+/* 2026-12-27 首页修复：卡片/工具栏字号颜色逐个写死，不靠继承；2026-12-28 Julian 改定封面右上星标（推翻星标只在标题旁） */
 .hub button{font-size:14px;color:#242423}
 .banner{font-size:14px;color:#6b5410}
 .capsules button{font-size:14px;color:#242423}
@@ -432,7 +433,12 @@ function setStatus(doc: Doc, status: string) {
 .lane>strong{font-size:14px;color:#242423}
 .hub article b{font-size:14px;color:#242423}
 .meta small{font-size:13px;color:#5f5f58}
-.pillSel{font-size:12px;color:#242423}
+.coverStar{position:absolute;right:10px;top:10px;z-index:3;width:36px;height:36px;border:none;border-radius:50%;background:rgba(255,255,255,.88);backdrop-filter:blur(8px);display:grid;place-items:center;color:#3c3c38;opacity:0;transition:opacity .18s ease,transform .18s ease}
+.hub article:hover .coverStar,.hub article:focus-within .coverStar,.coverStar.on,.coverStar:focus-visible{opacity:1}
+.coverStar:hover{transform:scale(1.08)}
+.coverStar:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+@media(hover:none){.coverStar{opacity:1}}
+@media(prefers-reduced-motion:reduce){.coverStar{transition:none}.coverStar:hover{transform:none}}
 
 
 /* v4 美感（Julian 验收原型后同步）：问候区/场景封面/虚线新建卡/玻璃氛围

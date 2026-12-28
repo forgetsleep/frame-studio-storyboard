@@ -30,6 +30,8 @@ import { src } from "../storage/media";
 import { useDiscussion, type Note } from "./useDiscussion";
 import ActorLine from "./ActorLine.vue";
 import Version from "../Version.vue";
+import TeamVersionMinimal from "../TeamVersionMinimal.vue";
+import { useVersionDiff } from "../useVersionDiff";
 import Comments from "../Comments.vue";
 import CommentBadge from "./CommentBadge.vue";
 import ReviewAccess from "./ReviewAccess.vue";
@@ -61,13 +63,40 @@ const canSetStatus = computed(
 function changeStatus() {
   useStudio().touch(doc, "状态变更为 " + doc.status);
 }
-const { feed, path, error, refresh } = useDiscussion();
-const panelVisible = ref(true);
-const pendingOnly = ref(false);
-const pendingShots = computed(() => {
-  const ids = new Set(feed.value?.comments.filter(n => !n.done).map(n => n.shotId));
-  return new Set(doc.shots.filter(s => ids.has(s.id)).map(s => s.id));
-});
+const { feed, path, error, refresh, notes } = useDiscussion();
+// 极简轮次版修正版：版本操作只在审阅模式；旧版只读预览 + 差异标记默认显示。
+const vd = useVersionDiff(doc);
+if (collaborative.value && !external) void vd.load();
+const previewDoc = ref<Doc | null>(null);
+const previewVersion = ref(doc.version);
+const displayDoc = computed(() => previewDoc.value ?? doc);
+const onlyChanged = ref(false);
+const diffShotId = ref("");
+const diffPinned = ref(false);
+function onDiffHover(id: string) { if (!diffPinned.value) diffShotId.value = id; }
+function onDiffPin(id: string) {
+  if (diffPinned.value && diffShotId.value === id) { diffPinned.value = false; diffShotId.value = ""; }
+  else { diffShotId.value = id; diffPinned.value = true; }
+}
+function closeDiffOutside(e: MouseEvent) {
+  if (!diffPinned.value) return;
+  if (!(e.target as HTMLElement).closest(".markPop,.diffDot")) { diffPinned.value = false; diffShotId.value = ""; }
+}
+function closeDiffEsc(e: KeyboardEvent) { if (e.key === "Escape" && diffPinned.value) { diffPinned.value = false; diffShotId.value = ""; } }
+const visibleShots = computed(() => onlyChanged.value ? displayDoc.value.shots.filter((s) => vd.changedIds.value.has(s.id)) : displayDoc.value.shots);
+const diffGroup = computed(() => diffShotId.value ? vd.groupOf(diffShotId.value) : undefined);
+const showComments = ref(true);
+const unresolvedTotal = computed(() => notes.value.filter((n) => !n.done).length);
+function onVersionView(view: Doc | null, versionNo: number) {
+  previewDoc.value = view;
+  previewVersion.value = versionNo;
+  selected.value = "";
+}
+function locateShot(shotId: string) {
+  previewDoc.value = null;
+  previewVersion.value = doc.version;
+  pick(shotId);
+}
 const shareOnly = sharing && !external && !collaborative.value;
 const selected = ref(initial),
   tab = ref(sharing ? "分享设置" : activity ? "活动" : "评论"),
@@ -130,7 +159,6 @@ function pick(id = "", note?: Note) {
       if (grid.value) grid.value.scrollTop = savedGrid;
     });
   menu.value = false;
-  if (id) panelVisible.value = true;
   if (!shareOnly) tab.value = "评论";
   selected.value = id;
   cue.value = note?.offset ?? null;
@@ -205,22 +233,31 @@ watch(
   },
 );
 onMounted(() => {
+  window.addEventListener("click", closeDiffOutside);
+  window.addEventListener("keydown", closeDiffEsc);
   window.addEventListener("keydown", key);
   void refresh();
 });
-onUnmounted(() => window.removeEventListener("keydown", key));
+onUnmounted(() => { window.removeEventListener("keydown", key); window.removeEventListener("click", closeDiffOutside); window.removeEventListener("keydown", closeDiffEsc); });
 </script>
 <template>
-  <div class="review-space" :class="{screening:!panelVisible}" ref="root" @click="menu = false">
+  <div class="review-space" ref="root" @click="menu = false">
     <div class="review-head row">
       <router-link :to="external ? '/0' : '/project/' + doc.parent" class="row"
         ><ChevronLeft />返回</router-link
       >
       <b class="doc-title">{{ doc.name }}</b
-      ><Version v-if="!external" :doc="doc" disabled /><small v-else
+      ><TeamVersionMinimal
+        v-if="collaborative && !external"
+        :doc="doc"
+        :unresolved="unresolvedTotal"
+        @view="onVersionView"
+        @locate="locateShot"
+        @restored="previewDoc = null"
+      /><Version v-else-if="!external" :doc="doc" disabled /><small v-else
         >v{{ doc.version }}</small
-      ><span v-if="lockedDiscussion" class="readonly-badge" role="status">只读 · 已归档</span><span v-else-if="readonly" class="readonly-badge" role="status">内容只读 · 可评论与审批</span><select
-        v-if="!external && canSetStatus"
+      ><button v-if="collaborative && !external && vd.changedCount.value" class="changedSummary" :aria-pressed="onlyChanged" @click="onlyChanged = !onlyChanged; pick()"><span class="summaryDot"></span>本轮改了 {{ vd.changedCount.value }} 镜{{ onlyChanged ? " · 显示全部" : " · 只看改过" }}</button><span v-if="lockedDiscussion" class="readonly-badge" role="status">只读 · 已归档</span><span v-else-if="readonly" class="readonly-badge" role="status">内容只读 · 可评论与审批</span><select
+        v-if="!external && !collaborative && canSetStatus"
         v-model="doc.status"
         aria-label="审阅状态"
         :data-status="doc.status"
@@ -233,8 +270,6 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           {{ s }}
         </option></select
       ><span class="grow" />
-      <button v-if="!shareOnly && !shot && (pendingOnly || pendingShots.size)" class="pendingFilter" :aria-pressed="pendingOnly" @click="pendingOnly=!pendingOnly">{{pendingOnly?'显示全部':'待处理 '+pendingShots.size}}</button>
-      <button v-if="!shareOnly" :aria-expanded="panelVisible" :title="panelVisible?'收起审阅面板':'展开审阅面板'" @click="panelVisible=!panelVisible"><MessageCircle/> {{feed?.comments.length || 0}}</button>
       <div class="row zoom">
         <button title="缩小" @click="resize(-1)"><Minus /></button
         >{{ shot ? zoom * 100 + "%" : cols + " 列"
@@ -248,6 +283,10 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       </div>
     </div>
     <div class="review-canvas">
+      <div v-if="previewDoc" class="previewBar" role="status">
+        <span>正在查看 v{{ previewVersion }} · 只读</span>
+        <button @click="onVersionView(null, doc.version)">回到当前版本</button>
+      </div>
       <div
         class="review-grid"
         ref="grid"
@@ -255,8 +294,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         :style="{ '--columns': cols }"
       >
         <div
-          class="review-card" v-show="!pendingOnly || !pendingShots.size || pendingShots.has(s.id)"
-          v-for="(s, i) in doc.shots"
+          class="review-card"
+          v-for="(s, i) in visibleShots"
           :key="s.id"
           :class="{ selected: s.id === doc.selected }"
         >
@@ -269,7 +308,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               <img v-if="picture(s)" :src="picture(s)" alt="" /><Image v-else />
             </button>
             <button v-if="!shareOnly && !lockedDiscussion" class="quickComment" :aria-label="'评论镜头 '+(i+1)" @click.stop="pick(s.id);tab='评论'"><MessageCircle/>评论</button>
-            <CommentBadge v-if="!shareOnly" :id="s.id" @click.stop="pick(s.id)" />
+            <button v-if="vd.changedIds.value.has(s.id)" class="diffDot" :aria-label="'镜头 '+(i+1)+' 本轮修改，看差异'" @mouseenter="onDiffHover(s.id)" @mouseleave="onDiffHover('')" @focus="onDiffHover(s.id)" @blur="onDiffHover('')" @click.stop="onDiffPin(s.id)"></button>
+            <CommentBadge v-if="!shareOnly && showComments" :id="s.id" @click.stop="pick(s.id)" />
           </div>
           <button class="card-title" @click="pick(s.id)">
             <span>{{ String(i + 1).padStart(2, "0") }}</span
@@ -286,7 +326,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             </template>
           </div>
         </div>
-        <p v-if="!doc.shots.length">这份分镜还没有镜头</p>
+        <p v-if="!displayDoc.shots.length">这份分镜还没有镜头</p>
       </div>
       <template v-if="shot">
         <div class="large-view">
@@ -316,7 +356,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         </button>
       </template>
     </div>
-    <aside class="review-side" v-show="panelVisible">
+    <aside class="review-side">
       <div v-if="shot" class="row navigator">
         <button title="上一镜" :disabled="index <= 0" @click="move(-1)">
           <ChevronLeft />
@@ -334,7 +374,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         <div class="shot-options" v-if="menu">
           <button @click="pick()">全部分镜</button
           ><button
-            v-for="(s, i) in doc.shots"
+            v-for="(s, i) in visibleShots"
             :class="{ active: s === shot }"
             @click="pick(s.id)"
           >
@@ -350,7 +390,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
           :class="{ current: tab === t.name }"
           @click="tab = t.name"
         >
-          <component :is="t.icon" />{{ t.name }}
+          <component :is="t.icon" />{{ t.name }}<span v-if="t.name === '评论' && unresolvedTotal" class="tabBadge" :aria-label="unresolvedTotal + ' 条未解决'">{{ unresolvedTotal }}</span>
         </button>
       </div>
       <ReviewAccess v-if="tab === '分享设置'" :doc="doc" :external="external" />
@@ -379,7 +419,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         ref="comments"
         :doc="doc"
         :shot="shot"
-        :readonly="lockedDiscussion"
+        :readonly="lockedDiscussion || !!previewDoc"
+        :version-filter="previewVersion"
         @jump="(c: Note) => pick(c.shotId, c)"
       >
         <div class="shot-copy" v-if="shot">
@@ -392,13 +433,23 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       </Comments>
       <small v-if="error && tab !== '评论'">{{ error }}</small>
     </aside>
+    <div v-if="diffGroup" class="markPop" role="dialog" aria-label="镜头差异">
+      <div class="row"><b class="grow">{{ diffGroup.title }} · {{ vd.diffPair.value?.label }}</b>
+</div>
+      <p v-for="d in diffGroup.details" :key="d.key" class="markLine">
+        <span class="markTag">{{ d.tag }}</span>{{ d.label }}：
+        <s v-if="d.left">{{ d.left }}</s><template v-if="d.left && d.right"> → </template>{{ d.right }}
+      </p>
+    </div>
+    <div v-if="collaborative && !external" class="reviewToggles" role="group" aria-label="评论与差异显隐">
+      <button class="togglePill" :aria-pressed="showComments" @click="showComments = !showComments">
+        <MessageCircle :size="15" />评论 {{ unresolvedTotal }} 条未解决 · {{ showComments ? "显示中" : "已隐藏" }}
+      </button>
+    </div>
   </div>
 </template>
 <style scoped>
-.review-space.screening{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-.screening .review-head{min-height:54px}
-.pendingFilter[aria-pressed=true]{background:#ffdf99}
-@media(max-width:760px){.review-head .pendingFilter{display:none}}
+.tabBadge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#fff2db;color:#925715;font-size:11px;font-weight:700;line-height:1}
 .review-space {
   position: fixed;
   inset: 0;
@@ -704,4 +755,29 @@ onUnmounted(() => window.removeEventListener("keydown", key));
 .review-picture{position:relative}.quickComment{position:absolute;bottom:10px;right:10px;opacity:0;background:#fff;color:#2647a2;padding:6px 10px;border-radius:8px}
 .review-picture:hover .quickComment,.quickComment:focus-visible{opacity:1}
 @media(hover:none){.quickComment{opacity:1}}
+</style>
+<style scoped>
+/* 差异降噪：顶栏摘要+小橙点，无橙框大标签；字号颜色写死防黑块。 */
+.changedSummary{display:inline-flex;align-items:center;gap:7px;flex:none;background:#fdf3e0;color:#925715;border:1px solid rgba(146,87,21,.35);border-radius:999px;padding:6px 13px;min-height:34px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.changedSummary:hover{background:#fbe8c8}.changedSummary:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.changedSummary[aria-pressed="true"]{background:#b85c14;color:#fff;border-color:#b85c14}
+.summaryDot{width:9px;height:9px;border-radius:50%;background:#d97b2f;flex:none}
+.changedSummary[aria-pressed="true"] .summaryDot{background:#fff}
+.review-picture .diffDot{position:absolute;left:4px;top:4px;z-index:3;width:28px;height:28px;min-height:0;padding:0;border:0;border-radius:50%;background:transparent;cursor:pointer}
+.review-picture .diffDot::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid #fff;border-radius:50%;background:#d97b2f;box-shadow:0 1px 4px rgba(22,22,23,.35);transition:transform .15s ease,background .15s ease}
+.review-picture .diffDot:hover::after{background:#b85c14;transform:translate(-50%,-50%) scale(1.25)}
+@media (prefers-reduced-motion:reduce){.review-picture .diffDot::after{transition:none}}
+.review-picture .diffDot:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.markPop{position:fixed;left:16px;bottom:64px;z-index:70;width:min(420px,calc(100vw - 32px));max-height:46vh;overflow:auto;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);border:1px solid rgba(36,36,35,.14);border-radius:16px;padding:14px 16px;box-shadow:0 18px 48px rgba(0,0,0,.2);color:#242423;font-size:13px}
+.markPop .row{display:flex;align-items:center;gap:8px}.markPop .grow{flex:1}
+.markPop .popClose{background:#fff;color:#242423;border:1px solid rgba(36,36,35,.16);border-radius:999px;width:30px;height:30px;font-size:13px;cursor:pointer}
+.markLine{margin:8px 0;line-height:1.55;color:#3d3f3c}.markTag{display:inline-block;background:#fdf3e0;color:#925715;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:700;margin-right:6px}
+.previewBar{display:flex;align-items:center;gap:12px;margin:14px 26px 0;padding:10px 14px;background:#fdf3e0;border:1px solid rgba(146,87,21,.35);color:#925715;font-size:13px;font-weight:600;border-radius:12px}
+.previewBar button{margin-left:auto;background:#fff;color:#242423;border:1px solid rgba(36,36,35,.16);border-radius:999px;padding:6px 14px;min-height:34px;font-size:13px;font-weight:600;cursor:pointer}
+.previewBar button:focus-visible,.reviewToggles .togglePill:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.reviewToggles{position:fixed;left:16px;bottom:16px;z-index:60;display:flex;gap:8px;flex-wrap:wrap}
+.reviewToggles .togglePill{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.92);backdrop-filter:blur(16px);color:#242423;border:1px solid rgba(36,36,35,.16);border-radius:999px;padding:8px 14px;min-height:38px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.14)}
+.reviewToggles .togglePill[aria-pressed="true"]{background:#edf2ff;color:#315bdb;border-color:rgba(49,91,219,.4)}
+@media (max-width:760px){.review-space{grid-template-rows:auto minmax(0,1fr)}.review-head{flex-wrap:wrap;padding:8px 12px;row-gap:8px;position:relative;z-index:30}}
+@media (max-width:640px){.reviewToggles{left:10px;bottom:10px}.previewBar{margin:10px 12px 0}}
 </style>

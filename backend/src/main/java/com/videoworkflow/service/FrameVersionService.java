@@ -22,10 +22,11 @@ public class FrameVersionService {
   private final ObjectMapper json;
   private final SpaceAccess access;
   private final FrameVersionCheckpointRepository checkpoints;
+  private final FrameNotifications notices;
 
   public FrameVersionService(AuthService auth, FrameService frames,FrameAssetService assets,
       FrameVersionRepository history,ObjectMapper json,SpaceAccess access,
-      FrameVersionCheckpointRepository checkpoints) {
+      FrameVersionCheckpointRepository checkpoints, FrameNotifications notices) {
     this.auth = auth;
     this.frames = frames;
     this.assets = assets;
@@ -33,6 +34,32 @@ public class FrameVersionService {
     this.json = json;
     this.access = access;
     this.checkpoints = checkpoints;
+    this.notices = notices;
+  }
+
+  /**
+   * 极简轮次版通知（2026-12-27 修正版）：提交新版通知所有者，退回/批准通知建版人，
+   * 走现有 frame_notifications 通道；自己触发不通知自己。退回同时 syncDocStatus
+   * 置要求修改，文档级分工待办据此出现（意见即待办内容）。
+   */
+  private void notifyVersion(FrameWorkspace space, String targetId, String kind,
+      String reason, String title, String preview, String docId) {
+    var actor = auth.current();
+    if (targetId == null || targetId.isBlank() || targetId.equals(actor.id)) return;
+    var member = access.member(space, targetId);
+    if (member == null) return;
+    var row = new FrameNotification();
+    row.membershipId = member.id;
+    row.documentKey = docId;
+    row.commentId = "";
+    row.reason = reason;
+    row.kind = kind;
+    row.actor = actor.displayName;
+    row.title = title.length() > 255 ? title.substring(0, 255) : title;
+    row.preview = preview.length() > 512 ? preview.substring(0, 512) : preview;
+    row.shotId = "";
+    row.taskType = "";
+    notices.save(row);
   }
 
   public record Command(String workspaceId, Long revision, String note, Integer restore, String name,
@@ -287,7 +314,14 @@ public class FrameVersionService {
         .put("authorId", snap.path("authorId").asText(""))
         .put("authorName", snap.path("authorName").asText(""))
         .put("summary", snap.path("summary").asText(""))
-        .put("locked", snap.path("locked").asBoolean(false));
+        .put("locked", snap.path("locked").asBoolean(false))
+        .put("approvedBy", snap.path("approvedBy").asText(""))
+        .put("approvedByName", snap.path("approvedByName").asText(""))
+        .put("approvedAt", snap.path("approvedAt").asLong(0))
+        .put("returnedBy", snap.path("returnedBy").asText(""))
+        .put("returnedByName", snap.path("returnedByName").asText(""))
+        .put("returnedAt", snap.path("returnedAt").asLong(0))
+        .put("returnOpinion", snap.path("returnOpinion").asText(""));
     node.set("data", snap.path("data").isObject()
         ? snap.path("data").deepCopy() : json.createObjectNode());
     return node;
@@ -492,8 +526,13 @@ public class FrameVersionService {
         .put("status", "已批准")
         .put("locked", true)
         .put("approvedBy", actor.id)
-        .put("approvedAt", System.currentTimeMillis()));
+        .put("approvedByName", actor.displayName)
+        .put("approvedAt", System.currentTimeMillis())
+        .put("returnedBy", "").put("returnedByName", "")
+        .put("returnedAt", 0).put("returnOpinion", ""));
     syncDocStatus(id, no, "已完成");
+    notifyVersion(space, parse(row).path("authorId").asText(""), "approve", "已通过",
+        "v" + no + " 已批准", "所有者已批准并锁定 v" + no, id);
     return milestoneNode(row);
   }
 
@@ -506,23 +545,38 @@ public class FrameVersionService {
     if (opinion.length() > 1000)
       throw new ResponseStatusException(BAD_REQUEST, "退回意见过长");
     var row = milestoneRow(space, id, no);
+    var actor = auth.current();
     updateMilestone(row, snap -> {
       String description = snap.hasNonNull("description")
           ? snap.path("description").asText("") : snap.path("note").asText("");
       String appended = (description.isBlank() ? "" : description + "\n")
           + "退回意见：" + opinion;
       snap.put("status", "已退回").put("locked", false)
-          .put("description", appended).put("note", appended);
+          .put("description", appended).put("note", appended)
+          .put("returnedBy", actor.id)
+          .put("returnedByName", actor.displayName)
+          .put("returnedAt", System.currentTimeMillis())
+          .put("returnOpinion", opinion)
+          .put("approvedBy", "").put("approvedByName", "")
+          .put("approvedAt", 0);
     });
     syncDocStatus(id, no, "要求修改");
+    notifyVersion(space, parse(row).path("authorId").asText(""), "retake", "被打回",
+        "v" + no + " 被退回", opinion, id);
     return milestoneNode(row);
   }
 
   public ObjectNode submitMilestone(String id, int no) {
     var space = teamSpace();
     var row = milestoneRow(space, id, no);
-    updateMilestone(row, snap -> snap.put("status", "待审阅").put("locked", false));
+    updateMilestone(row, snap -> snap.put("status", "待审阅").put("locked", false)
+        .put("approvedBy", "").put("approvedByName", "").put("approvedAt", 0)
+        .put("returnedBy", "").put("returnedByName", "")
+        .put("returnedAt", 0).put("returnOpinion", ""));
     syncDocStatus(id, no, "审阅中");
+    notifyVersion(space, space.proprietor().id, "review", "待审阅",
+        "v" + no + " 待审阅",
+        auth.current().displayName + " 提交了 v" + no + "，等你批准或退回", id);
     return milestoneNode(row);
   }
 

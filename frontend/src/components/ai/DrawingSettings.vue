@@ -33,65 +33,43 @@ async function update(method: "GET" | "PUT" | "DELETE") {
 onMounted(() => update("GET"));
 </script>
 <template>
-  <section>
-    <strong>Google Gemini</strong>
-    <p>
-      {{ status?.model }} ·
-      {{
-        !status
-          ? "待检测"
-          : status.custom
-            ? "本次登录已启用"
-            : status.server
-              ? "服务器已启用"
-              : "本机构图与调色"
-      }}
-    </p>
-    <p>此模型需要付费额度。验证通过仅表示可以读取模型信息。</p>
-    <div class="row"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">查看密钥和计费项目 ↗</a>
+  <section class="drawBox">
+    <div class="drawCurrent"><span>画面模型</span><strong>Google Gemini{{ status?.model ? " · " + status.model : "" }}</strong>
+      <em>{{ !status ? "待检测" : status.custom ? "本次登录已启用" : status.server ? "服务器已启用" : "本机构图与调色" }}</em></div>
+    <p class="drawNote">此模型需要付费额度。验证通过仅表示可以读取模型信息。</p>
+    <div class="drawLinks"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">查看密钥和计费项目 ↗</a>
     <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">查看额度 ↗</a></div>
-    <label
-      >绘图 API Key<input
-        type="password"
-        autocomplete="new-password"
-        :disabled="busy"
-        v-model="key"
-        placeholder="输入新的 Gemini 密钥"
-    /></label>
-    <p>
-      验证时仅向 Google
-      查询模型信息。密钥仅保存在服务器当前登录会话中，退出登录后失效。生成前会另行确认，可能产生费用。
-    </p>
-    <div class="row">
-      <button
-        class="black"
-        :disabled="busy || !key.trim()"
-        @click="update('PUT')"
-      >
-        验证并启用
-      </button>
-      <button v-if="status?.custom" :disabled="busy" @click="update('DELETE')">
-        移除会话密钥
-      </button>
+    <label class="drawField">绘图 API Key<input
+        type="password" autocomplete="new-password" :disabled="busy" v-model="key" placeholder="输入新的 Gemini 密钥" /></label>
+    <p class="drawNote">验证时仅向 Google 查询模型信息。密钥仅保存在服务器当前登录会话中，退出登录后失效。生成前会另行确认，可能产生费用。</p>
+    <div class="drawActions">
+      <button type="button" class="drawBtn primary" :disabled="busy || !key.trim()" @click="update('PUT')">验证并启用</button>
+      <button v-if="status?.custom" type="button" class="drawBtn danger" :disabled="busy" @click="update('DELETE')">移除会话密钥</button>
     </div>
-    <p role="status">{{ busy ? "正在连接…" : message }}</p>
+    <p class="drawStatus" role="status">{{ busy ? "正在连接…" : message }}</p>
   </section>
 </template>
 <style scoped>
-section {
-  padding-top: 16px;
-}
-p {
-  color: #686b70;
-  font-size: 13px;
-  line-height: 1.65;
-}
-input {
-  display: block;
-  margin-top: 8px;
-  padding: 10px;
-  width: 100%;
-  border: 1px solid #ddd;
-  border-radius: 8px;
-}
+/* 画面生成页签与文本页签同口径（2026-12-28 Google 设计技能）：玻璃卡/状态条/按钮层级/字号写死 */
+.drawBox{padding-top:16px;color:#242423;font-size:14px}
+.drawCurrent{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border:1px solid #dbe4fb;border-radius:14px;background:#edf2ff}
+.drawCurrent span{font-size:13px;color:#5f625c}
+.drawCurrent strong{font-size:15px;color:#315bdb}
+.drawCurrent em{margin-left:auto;font-style:normal;font-size:12px;font-weight:700;color:#1e7a3c;background:#dff2e4;border-radius:999px;padding:4px 10px}
+.drawNote{margin:12px 0 0;color:#5f625c;font-size:13px;line-height:1.65}
+.drawLinks{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px}
+.drawLinks a{font-size:14px;font-weight:600;color:#315bdb;text-decoration:none}
+.drawLinks a:hover{text-decoration:underline}
+.drawField{display:grid;gap:7px;margin-top:16px;font-size:14px;font-weight:600;color:#242423}
+.drawField input{min-height:44px;padding:10px 13px;width:100%;box-sizing:border-box;border:1px solid #deded9;border-radius:11px;background:#fff;color:#242423;font-size:15px;font-weight:400}
+.drawField input:focus-visible{outline:2px solid #315bdb;outline-offset:1px}
+.drawActions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+.drawBtn{min-height:42px;padding:0 18px;border-radius:11px;font-size:15px;font-weight:600}
+.drawBtn.primary{border:none;background:#315bdb;color:#fff}
+.drawBtn.primary:hover:not(:disabled){background:#2749b8}
+.drawBtn.danger{border:none;background:transparent;color:#b43b30;margin-left:auto}
+.drawBtn.danger:hover:not(:disabled){background:#fbe3e0}
+.drawBtn:disabled{opacity:.55;cursor:not-allowed}
+.drawBtn:focus-visible,.drawLinks a:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.drawStatus{min-height:20px;margin:14px 0 0;font-size:13px;color:#5f625c}
 </style>

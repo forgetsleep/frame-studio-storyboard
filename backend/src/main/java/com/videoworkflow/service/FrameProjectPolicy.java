@@ -128,8 +128,9 @@ public class FrameProjectPolicy {
       var assignment = data.path("assignment");
       var old = prior == null ? null : parse(prior.content).path("assignment");
       if ((old == null && assignment.isMissingNode()) || assignment.equals(old)) continue;
-      permit(managed.contains(data.path("parent").asText())
-          && (prior == null || managed.contains(prior.project.clientId)), "仅管理员或项目负责人可修改分工");
+      // 小团队三档：分派只有所有者/管理员（新建文档自派给自己除外）。
+      permit(admin || (prior == null && actor.equals(assignment.path("owner").asText())
+          && assignment.path("reviewer").asText("").isEmpty()), "分派只有所有者和管理员能做");
       if (assignment.isMissingNode()) continue;
       if (!assignment.isObject() || assignment.size()!=3 || !assignment.path("due").isTextual())
         throw new ResponseStatusException(BAD_REQUEST,"任务分工格式不正确");
@@ -156,7 +157,7 @@ public class FrameProjectPolicy {
         continue;
       if ("已完成".equals(before.path("status").asText())) {
         if (!"已完成".equals(data.path("status").asText()))
-          permit(approval.contains(before.path("parent").asText()), "已完成文档须由审批人或负责人转回制作中");
+          permit(admin, "已完成文档须由所有者或管理员打回");
         else
           permit(body(before).equals(body(data)), "已完成文档为只读，请先转回制作中再编辑");
       }
@@ -176,6 +177,21 @@ public class FrameProjectPolicy {
         boolean approvalChange = "已完成".equals(state) || "已完成".equals(old);
         permit(approvalChange ? approval.contains(parent) : editable.contains(parent),
             "请由有权限的编辑或审批人设置镜头状态");
+      }
+    }
+    // 小团队三档（整空间保存同样强制，防绕过 doc-tasks 接口）：
+    // 通过（→已完成）只有所有者，管理员可打回（→要求修改）不可通过；
+    // 成员只能推进自己负责的文档（未分派文档仍按项目编辑权限）。
+    boolean spaceOwner = "OWNER".equals(access.role(space));
+    for (var data : input.docs()) {
+      var before = originals.get(data.path("id").asText());
+      String next = data.path("status").asText("草稿");
+      if (before != null && before.path("status").asText("草稿").equals(next)) continue;
+      if ("已完成".equals(next)) permit(spaceOwner, "只有所有者能通过");
+      else if ("要求修改".equals(next)) permit(admin, "只有所有者和管理员能打回");
+      else if (!admin && before != null) {
+        String docOwner = before.path("assignment").path("owner").asText("");
+        permit(docOwner.isEmpty() || docOwner.equals(actor), "只能推进分派给自己的文档");
       }
     }
     if (admin) return;

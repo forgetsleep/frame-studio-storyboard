@@ -2,6 +2,7 @@
 import { ref, computed, onUnmounted } from "vue";
 import { Download, X } from "lucide-vue-next";
 import { type Doc, stamp } from "../../service";
+import { playbackTracks } from "../../services/narration";
 import { download } from "../../storage/media";
 const props = defineProps<{ doc: Doc; total: number; captions: boolean }>();
 const emit = defineEmits<{ pause: [] }>();
@@ -12,7 +13,7 @@ const modal = ref<HTMLDialogElement>(),
   webm = ref(false);
 const tracks = computed(
   () =>
-    props.doc.tracks?.filter(
+    playbackTracks(props.doc).filter(
       (t) => !t.mute && t.volume > 0 && t.start < props.total && t.end > t.trim,
     ) ?? [],
 );
@@ -151,9 +152,9 @@ defineExpose({ open });
       <p>
         {{
           audio && tracks.length
-            ? "将合成未静音的配音和背景音乐。"
+            ? "将合成未静音的旁白和背景音乐。"
             : "将导出无声视频。"
-        }}本机试读不会写入视频。
+        }}
       </p>
       <p v-if="blank">{{ blank }} 个镜头缺少图片，将用镜头标题代替。</p>
       <label

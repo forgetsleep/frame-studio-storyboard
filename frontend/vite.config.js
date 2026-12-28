@@ -1,3 +1,4 @@
+import localVoices from "./localVoices.js";
 import vue from "@vitejs/plugin-vue";
 const server = {
   host: "127.0.0.1",
@@ -7,7 +8,7 @@ const server = {
 };
 export default {
   optimizeDeps: { include: ["mediabunny"] },
-  plugins: [vue()],
+  plugins: [vue(), localVoices],
   base: "./",
   server,
   preview: server,

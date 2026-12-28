@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { collaborative, availableStatuses } from "./api/creationMode";
-import { suppressNextSave, failed as saveFailed, pending as savePending } from "./api/workspace";
+import { suppressNextSave } from "./api/workspace";
 import { subtitleAt } from "./composables/timing";
 import { maySetStatus, type Project } from "./api/projectRoles";
 import { demo } from "./api/client";
@@ -8,7 +8,7 @@ import Transfer from "./components/Transfer.vue";
 import { src, notify, read, download } from "./storage/media";
 import BoardChat from "./components/ai/BoardChat.vue";
 import DesignSelect from "./components/ui/DesignSelect.vue";
-import { useSaveLabel } from "./composables/useSaveLabel";
+import SaveStatusPill from "./components/ui/SaveStatusPill.vue";
 import { computed, ref, onUnmounted, watch, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -63,8 +63,8 @@ const total = computed(
 );
 const time = (t: number) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
-// 10.3：分镜网格/镜头表也必须能直接确认保存状态，不依赖左下角全局小徽标。
-const saveLabel = useSaveLabel();
+// 保存状态统一 SaveStatusPill：网格顶栏一处，聚焦（编辑器/动态分镜）顶栏一处，
+ // 右侧镜头信息与时间轴播放条不再重复文案（2026-12-28 Julian）。
 const icons = {
   title: Type,
   voice: Mic,
@@ -79,7 +79,7 @@ const icons = {
 };
 import ReviewWorkspace from "./review/ReviewWorkspace.vue";
 import { provideDiscussion } from "./review/useDiscussion";
-const { counts: commentCounts } = provideDiscussion(a.id, undefined, a);
+const { counts: commentCounts, notes: discussionNotes } = provideDiscussion(a.id, undefined, a);
 const inspector = ref(true);
 const reviewTarget = ref(""),
   activityTab = ref(false);
@@ -138,9 +138,43 @@ function afterAssistant(){
 }
 // 团队版版本历史：点旧节点只读预览网格，恢复后清预览。
 const previewDoc = ref<Doc | null>(null);
-// 方案2（Julian 2026-12-27）：入口在顶栏右侧，面板 in-flow 占右侧固定宽、网格让位不遮挡。
-const versionOpen = ref(false);
-watch(collaborative, (team) => { if (!team) versionOpen.value = false; });
+// 极简轮次版修正版（Julian 2026-12-27）：版本操作只在审阅模式，编辑模式无版本面板/胶囊；
+// 只留差异橙点与未解决评论小标记（左下角全局开关，点开只读，不跳审阅）。
+const vd = useVersionDiff(a);
+if (collaborative.value) void vd.load();
+watch(collaborative, (team) => { if (team) void vd.load(); });
+const showComments = ref(true);
+const diffShotId = ref("");
+const diffPinned = ref(false);
+function onDiffHover(id: string) { if (!diffPinned.value) { diffShotId.value = id; if (id) commentShotId.value = ""; } }
+function onDiffPin(id: string) {
+  if (diffPinned.value && diffShotId.value === id) { diffPinned.value = false; diffShotId.value = ""; }
+  else { diffShotId.value = id; diffPinned.value = true; commentShotId.value = ""; }
+}
+function closeDiffOutside(e: MouseEvent) {
+  if (!diffPinned.value) return;
+  if (!(e.target as HTMLElement).closest(".markPop,.diffDot")) { diffPinned.value = false; diffShotId.value = ""; }
+}
+function closeDiffEsc(e: KeyboardEvent) { if (e.key === "Escape" && diffPinned.value) { diffPinned.value = false; diffShotId.value = ""; } }
+window.addEventListener("click", closeDiffOutside);
+window.addEventListener("keydown", closeDiffEsc);
+onUnmounted(() => { window.removeEventListener("click", closeDiffOutside); window.removeEventListener("keydown", closeDiffEsc); });
+const commentShotId = ref("");
+const unresolvedByShot = computed(() => {
+  const map = new Map<string, number>();
+  for (const n of discussionNotes.value)
+    if (!n.done && n.shotId) map.set(n.shotId, (map.get(n.shotId) || 0) + 1);
+  return map;
+});
+const unresolvedTotal = computed(
+  () => discussionNotes.value.filter((n) => !n.done).length,
+);
+const diffGroup = computed(() =>
+  diffShotId.value ? vd.groupOf(diffShotId.value) : undefined,
+);
+const commentNotes = computed(() =>
+  discussionNotes.value.filter((n) => n.shotId === commentShotId.value && !n.done),
+);
 function locateShot(shotId: string) {
   const target = previewDoc.value ?? a;
   const i = target.shots.findIndex((s) => s.id === shotId);
@@ -387,7 +421,7 @@ function close() {
   mode.value = "";
 }
 import Version from "./Version.vue";
-import TeamVersionHistory from "./TeamVersionHistory.vue";
+import { useVersionDiff } from "./useVersionDiff";
 import Comments from "./Comments.vue";
 import type { Note } from "./review/useDiscussion";
 const previewComments = ref<InstanceType<typeof Comments>>();
@@ -581,12 +615,12 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                 :doc="a"
                 :disabled="locked"
               /><small><Clock3 />{{ time(total) }}</small>
-              <span class="boardContext" role="status" aria-label="当前镜头与保存状态">
+              <span class="boardContext" aria-label="当前镜头">
                 <b>当前镜头 {{ index + 1 }} / {{ shots.length }}</b>
                 <span>{{ shot?.title || "未命名镜头" }}</span>
-                <span class="boardSave" :class="{ failed: saveFailed, pending: savePending && !saveFailed }">{{ saveLabel }}</span>
-                <button v-if="saveFailed && !demo" class="boardSaveRetry" @click="void store.saveNow().catch(() => {})">重试保存</button>
               </span>
+              <!-- 聚焦（编辑器/动态分镜）打开时状态胶囊在聚焦顶栏，网格顶栏不重复渲染 -->
+              <SaveStatusPill v-if="!mode" />
             </div>
           </div>
           <button
@@ -630,16 +664,6 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               <MessageCircle />审阅
             </button>
           </div>
-          <Version
-            v-if="collaborative"
-            :team-open="versionOpen"
-            @team-toggle="versionOpen = !versionOpen"
-            @restored="onVersionRestored"
-            @view="previewDoc = $event"
-            @locate="locateShot"
-            :doc="a"
-            :disabled="locked"
-          />
         </div>
       </header>
       <div class="row tools" role="toolbar" aria-label="分镜视图与操作">
@@ -718,7 +742,14 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         <button class="black" @click="previewDoc = null">回到当前版本</button>
       </div>
       <Grid
-        @review="enterReview"
+        @diff-shot="onDiffPin($event)"
+        @diff-hover="onDiffHover($event)"
+        @comment-shot="commentShotId = $event; diffShotId = ''"
+        :changed-ids="vd.changedIds.value"
+        :show-diff="collaborative"
+        :diff-summary="vd.diffSummary.value"
+        :show-comments="showComments"
+        :unresolved="unresolvedByShot"
         :doc="previewDoc ?? a"
         :table="table"
         :notes="showNotes"
@@ -745,11 +776,11 @@ onUnmounted(() => window.removeEventListener("keydown", key));
     <aside v-if="panel >= 0" class="panel side">
       <div class="row tabs">
         <button
-          v-for="(t, i) in tabs" v-show="collaborative || (i !== 1 && i !== 4)"
+          v-for="(t, i) in tabs" v-show="i !== 1 && i !== 4"
           :title="t"
           :class="{ active: i === panel }"
-          :disabled="panel === 2 && (i === 1 || i === 4)"
-          @click="i === 1 || i === 4 ? enterReview('', i === 4) : (panel = i)"
+          
+          @click="panel = i"
         >
           <component
             :is="
@@ -843,15 +874,35 @@ onUnmounted(() => window.removeEventListener("keydown", key));
       </template>
       <Fields v-if="panel === 3" :doc="a" :icons="icons" />
     </aside>
-    <TeamVersionHistory
-      v-if="collaborative && versionOpen"
-      :doc="a"
-      :disabled="locked"
-      @close="versionOpen = false"
-      @view="previewDoc = $event"
-      @locate="locateShot"
-      @restored="onVersionRestored"
-    />
+
+    <div v-if="collaborative && !mode" class="boardToggles" role="group" aria-label="评论与差异显隐">
+      <button
+        class="togglePill"
+        :aria-pressed="showComments"
+        @click="showComments = !showComments"
+      >
+        <MessageCircle :size="15" />评论 {{ unresolvedTotal }} 条未解决 · {{ showComments ? "显示中" : "已隐藏" }}
+      </button>
+    </div>
+    <div v-if="diffGroup" class="markPop" role="dialog" aria-label="镜头差异">
+      <div class="row"><b class="grow">{{ diffGroup.title }} · {{ vd.diffPair.value?.label }}</b>
+</div>
+      <p v-for="d in diffGroup.details" :key="d.key" class="markLine">
+        <span class="markTag">{{ d.tag }}</span>{{ d.label }}：
+        <s v-if="d.left">{{ d.left }}</s><template v-if="d.left && d.right"> → </template>{{ d.right }}
+      </p>
+    </div>
+    <div v-if="commentShotId" class="markPop" role="dialog" aria-label="未解决评论（只读）">
+      <div class="row"><b class="grow">未解决评论 · 只读</b>
+        <button class="popClose" aria-label="关闭评论" @click="commentShotId = ''"><X :size="16" /></button></div>
+      <p v-if="!commentNotes.length" class="markLine">这个镜头没有未解决评论。</p>
+      <p v-for="n in commentNotes" :key="n.id" class="markLine">
+        <b>{{ n.name }}</b>
+        <span v-if="n.version != null && n.version < a.version" class="fromVer">来自 v{{ n.version }}</span>
+        <br />{{ n.text }}
+      </p>
+      <p class="markHint">发表与解决评论在审阅模式进行。</p>
+    </div>
 
     <div
       v-if="mode"
@@ -870,6 +921,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               {{ t }}
             </button>
           </div>
+          <SaveStatusPill />
           <Movie
             ref="movie"
             v-if="mode === '动态分镜' && !locked"
@@ -1001,8 +1053,10 @@ onUnmounted(() => window.removeEventListener("keydown", key));
               <ChevronRight />
             </button>
           </div>
-          <small class="focusContext">正在编辑第 {{ index + 1 }} / {{ shots.length }} 镜 · {{ shot?.title || "未命名镜头" }} · {{ saveLabel }}</small>
-          <small v-if="editor?.dirty">画布尚未保存</small>
+          <!-- 右侧镜头信息只报镜头位置；保存状态只在聚焦顶栏 SaveStatusPill 一处，
+               动态预览不写「正在编辑」，画布未保存提示只属编辑器（2026-12-28 Julian 追加验收） -->
+          <small class="focusContext">{{ mode === "动态分镜" ? "预览第" : "正在编辑第" }} {{ index + 1 }} / {{ shots.length }} 镜 · {{ shot?.title || "未命名镜头" }}</small>
+          <small v-if="mode === '编辑器' && editor?.dirty">画布尚未保存</small>
           <div v-if="mode === '编辑器'" class="row filters shotModes">
             <button class="on" aria-pressed="true">生成画面</button>
             <button @click="openScriptPanel">脚本与运镜</button>
@@ -1597,6 +1651,10 @@ onUnmounted(() => window.removeEventListener("keydown", key));
 </style>
 
 <style scoped>
+/* 版本面板打开时顶栏换行、主区可收缩，面板不被推出屏幕。 */
+.board { min-width: 0; }
+.board header > .row { flex-wrap: wrap; min-width: 0; }
+.board header .grow { min-width: 0; }
 /* 团队版旧版本只读预览黄条（原型 v2）。 */
 .preview-bar {
   display: flex;
@@ -1625,4 +1683,21 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   font-weight: 700;
   cursor: pointer;
 }
+</style>
+
+<style scoped>
+/* 极简轮次版修正版：左下角全局开关 + 只读标记弹窗。字号颜色写死防黑块。 */
+.boardToggles{position:fixed;left:16px;bottom:16px;z-index:60;display:flex;gap:8px;flex-wrap:wrap}
+.boardToggles .togglePill{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.92);backdrop-filter:blur(16px);color:#242423;border:1px solid rgba(36,36,35,.16);border-radius:999px;padding:8px 14px;min-height:38px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.14)}
+.boardToggles .togglePill[aria-pressed="true"]{background:#edf2ff;color:#315bdb;border-color:rgba(49,91,219,.4)}
+.boardToggles .togglePill:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.markPop{position:fixed;left:16px;bottom:66px;z-index:61;width:min(380px,calc(100vw - 32px));max-height:50vh;overflow:auto;background:rgba(255,255,255,.95);backdrop-filter:blur(20px);border:1px solid rgba(36,36,35,.14);border-radius:16px;box-shadow:0 16px 48px rgba(0,0,0,.2);padding:14px 16px;color:#242423}
+.markPop b{font-size:14px}
+.markPop .popClose{background:#fff;color:#242423;border:1px solid rgba(36,36,35,.14);border-radius:8px;min-height:32px;padding:4px 8px;cursor:pointer}
+.markPop .popClose:focus-visible{outline:2px solid #315bdb;outline-offset:2px}
+.markLine{font-size:13px;line-height:1.6;margin:8px 0;color:#3d3f3c;overflow-wrap:anywhere}
+.markTag{display:inline-block;background:#fdf3e0;color:#925715;font-size:11px;font-weight:700;border-radius:6px;padding:2px 7px;margin-right:6px}
+.fromVer{display:inline-block;background:#fdf3e0;color:#925715;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-left:6px}
+.markHint{font-size:12px;color:#5f625c;margin:10px 0 0}
+@media (max-width:640px){.boardToggles{left:10px;bottom:10px}.markPop{left:10px;bottom:60px}}
 </style>

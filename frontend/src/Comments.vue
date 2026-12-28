@@ -14,11 +14,13 @@ import { type Doc, type Shot, stamp } from "./service";
 import { useDiscussion, type Note } from "./review/useDiscussion";
 import ActorLine from "./review/ActorLine.vue";
 import CommentComposer from "./review/CommentComposer.vue";
-const { doc, shot, offset, readonly = false } = defineProps<{
+const { doc, shot, offset, readonly = false, versionFilter } = defineProps<{
   doc: Doc;
   shot?: Shot;
   offset?: number;
   readonly?: boolean;
+  /** 当前查看的版本号（旧版只读时传旧版号）；评论默认看该版+未解决，历史已解决折叠。 */
+  versionFilter?: number;
 }>();
 const emit = defineEmits<{
   jump: [note: Note];
@@ -39,7 +41,16 @@ const number = computed(() =>
 // 评论版本戳 = 发表时的工作稿编号（提交快照 v1 后工作稿变为 v2，此后意见打 v2）。
 // 无版本戳的历史评论显示“版本未知”，不得误标 v1；未知意见归入更早版本区。
 const versionLabel = (c: Note) => (c.version == null ? "版本未知" : "工作稿 v" + c.version);
-const isOlder = (c: Note) => c.version == null || c.version < doc.version;
+const currentVersion = computed(() => versionFilter ?? doc.version);
+const isOlder = (c: Note) => c.version == null || c.version < currentVersion.value;
+// 修正版：默认只显示当前版 + 未解决；历史已解决折叠，点开看。
+const showHistory = ref<Record<string, boolean>>({});
+const visibleItems = (g: { id: string; items: Note[] }) =>
+  showHistory.value[g.id]
+    ? g.items
+    : g.items.filter((c) => !c.done || !isOlder(c));
+const foldedCount = (g: { id: string; items: Note[] }) =>
+  g.items.length - visibleItems(g).length;
 const groups = computed(() => {
   const targets = shot ? [shot] : [undefined, ...doc.shots];
   const byId = new Map(notes.value.map((c) => [c.id, c]));
@@ -196,8 +207,8 @@ async function download() {
           <b class="grow">{{ g.title }}</b
           >{{ g.items.length }}
         </div>
-        <template v-for="(c, i) in g.items" :key="c.id">
-        <div v-if="i > 0 && isOlder(c) && !isOlder(g.items[i - 1])" class="older-divider">
+        <template v-for="(c, i) in visibleItems(g)" :key="c.id">
+        <div v-if="i > 0 && isOlder(c) && !isOlder(visibleItems(g)[i - 1])" class="older-divider">
           以下为更早版本（含版本未知）的意见
         </div>
         <div
@@ -259,6 +270,14 @@ async function download() {
           </div>
         </div>
         </template>
+        <button
+          v-if="foldedCount(g) || showHistory[g.id]"
+          class="history-fold"
+          :aria-expanded="!!showHistory[g.id]"
+          @click="showHistory[g.id] = !showHistory[g.id]"
+        >
+          {{ showHistory[g.id] ? "收起历史已解决" : "历史版本已解决 " + foldedCount(g) + " 条，点开看" }}
+        </button>
       </section>
     </div>
     <small v-if="offset != null"
@@ -426,4 +445,20 @@ async function download() {
 .compact :deep(.compose) {
   margin: 8px 0;
 }
+.history-fold {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: #315bdb;
+  background: #edf2ff;
+  border: 1px solid rgba(49,91,219,.3);
+  border-radius: 9px;
+  padding: 8px 11px;
+  margin: 10px 0;
+  cursor: pointer;
+}
+.history-fold:hover { background: #dfe9ff; }
+.history-fold:focus-visible { outline: 2px solid #315bdb; outline-offset: 2px; }
 </style>

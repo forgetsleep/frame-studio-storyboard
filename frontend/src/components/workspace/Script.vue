@@ -10,7 +10,6 @@ import { type Doc, documentOf, blank } from "../../service";
 import { splitScript, scriptHash } from "../../services/scriptSplit";
 import { archive } from "../../history";
 import { user } from "../../api/auth";
-import { status as saveStatus, pending, failed } from "../../api/workspace";
 import { useStudio } from "../../store";
 const props = defineProps<{
   doc: Doc;
@@ -19,7 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{ nav: []; open: [doc: Doc] }>();
 import Assistant from "../ai/Assistant.vue";
 import DesignSelect from "../ui/DesignSelect.vue";
-import { useSaveLabel } from "../../composables/useSaveLabel";
+import SaveStatusPill from "../ui/SaveStatusPill.vue";
 const ai = ref(false);
 const review = ref(false),
   store = useStudio(),
@@ -185,8 +184,7 @@ const chars = computed(
     props.doc.body.replace(/\s/g, "").length +
     (props.doc.dual ? props.doc.visual.replace(/\s/g, "").length : 0),
 );
-// 10.1：保存状态进顶栏（已保存 / 正在保存 / 未保存 + 重试），不再只放左下角。
-const saveLabel = useSaveLabel();
+// 保存状态统一 SaveStatusPill 进顶栏（与分镜/动态分镜同一组件，2026-12-28）。
 const bodyRef = ref<HTMLTextAreaElement>();
 function cancelPreview() {
   preview.value = false;
@@ -207,7 +205,7 @@ function cancelPreview() {
             v-model="doc.name"
             :readonly="review"
             @change="store.touch(doc)"
-          /><Version :doc="doc" :disabled="review" /><span class="script-save" role="status" :class="{ failed }">{{ saveLabel }}</span><button v-if="failed" class="saveRetry" title="重新保存" @click="void store.saveNow().catch(() => {})">重试</button><DesignSelect
+          /><Version :doc="doc" :disabled="review" /><SaveStatusPill /><DesignSelect
             label="脚本状态"
             v-model="doc.status"
             :disabled="review"
@@ -353,19 +351,6 @@ function cancelPreview() {
 /* 10.1：正文为视觉主体，加宽纸面；保存状态进顶栏 */
 .script .paper {
   width: min(96%, 1060px);
-}
-.script-save {
-  font-size: 12px;
-  color: #6d7069;
-  white-space: nowrap;
-}
-.script-save.failed {
-  color: #b3261e;
-  font-weight: 600;
-}
-.saveRetry {
-  font-size: 12px;
-  padding: 4px 10px;
 }
 .script-empty {
   color: #66738b;

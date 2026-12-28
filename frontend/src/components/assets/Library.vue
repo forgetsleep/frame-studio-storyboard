@@ -144,6 +144,7 @@ function references(key: string) {
       .map((t) => doc.name + " · " + t.kind),
     ...doc.shots.flatMap((s, i) =>
       s.images.some((k) => k === key || d.sources[k]?.includes(key)) ||
+      s.narration?.key === key || s.narrationTakes?.some(take => take.key === key) ||
       s.attachments?.some((x) => x.key === key) ||
       s.reference === key ||
       Object.values(s.mentions || {}).includes(key) ||

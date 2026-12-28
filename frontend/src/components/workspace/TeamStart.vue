@@ -1,57 +1,47 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Users, Plus, MessageSquare, X } from "lucide-vue-next";
+import { Users, MessageSquare, X, Check } from "lucide-vue-next";
 import { useStudio } from "../../store";
 import type { Doc } from "../../service";
 import { useRouter } from "vue-router";
 import { api, demo } from "../../api/client";
-import { roster } from "../../api/spaces";
+import { active, roster } from "../../api/spaces";
 import { user } from "../../api/auth";
+import { applyVersionResult, flush, suppressNextSave } from "../../api/workspace";
 import DatePicker from "../ui/DatePicker.vue";
+import { src } from "../../storage/media";
 
-/* Kitsu 式矩阵分工（2026-12-27 Julian 验收原型 team-kitsu-v2）：
-   团队管理只分派任务（镜头 × 工种），项目进度在首页看板，编辑审阅进项目页。 */
+/* 小团队分工（2026-12-27 Julian 授权大胆删除，谷歌六技能逐项）：
+   gemini-frontend-design：一个文档一行，负责人/审阅人/状态/截止一眼看清，下一步动作只有一个主按钮；
+   DESIGN.md：沿用 ds token（--ds-accent #315bdb、墨色 #242423、次级 #5f5f58），字号颜色全部写死量测；
+   Atmospheric Glass 浅色：白玻璃行卡 + 浅渐变氛围，不用深色；
+   modern-web-guidance：backdrop-filter、focus-visible、reduced-motion、菜单 Esc 关闭；
+   a11y-debugging：aria-label/pressed、焦点环、触控目标 ≥38px、状态不只靠颜色（带文字）；
+   Learn Responsive Design：桌面一行横排，窄屏堆叠，横向溢出 0。
+   数据：文档级 assignment{owner,reviewer,due}+doc.status 真实保存，经 /frame/doc-tasks 后端强制三档权限；
+   状态存储沿用现有值（草稿=待开始、审阅中=待审阅、要求修改=已打回），不改首页/版本语义。 */
 const props = defineProps<{ members?: boolean; projectId?: string; embedded?: boolean }>();
 const router = useRouter();
 const store = useStudio();
 const actor = computed(() => (demo ? "me" : user.value?.id || ""));
-
+type Role = "OWNER" | "ADMIN" | "MEMBER";
+const role = computed<Role>(() =>
+  demo ? "OWNER" : ((active.value?.role || roster.value.find((m) => m.id === actor.value)?.role || "MEMBER") as Role),
+);
+const canAssign = computed(() => role.value === "OWNER" || role.value === "ADMIN");
+const canApprove = computed(() => role.value === "OWNER");
+const permText = computed(() =>
+  role.value === "OWNER"
+    ? "所有者：分派负责人与审阅人，审阅提交，通过或打回；已完成可打回重做。"
+    : role.value === "ADMIN"
+      ? "管理员：分派负责人与审阅人，审阅提交可打回，不能通过——只有所有者能通过。"
+      : "成员：推进分派给自己的文档，提交后待审阅，被打回修改再提交。不能分派。",
+);
 function today() {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
-
-type TaskType = "script" | "board" | "voice" | "preview";
-type Status = "unassigned" | "doing" | "review" | "retake" | "done";
-type Role = "OWNER" | "ADMIN" | "MEMBER";
-type ShotComment = { author: string; text: string; at: string };
-type ShotTask = {
-  docId: string;
-  shotId: string;
-  taskType: TaskType;
-  assignees: string[];
-  status: Status;
-  due: string;
-  comments: ShotComment[];
-};
-const TYPES: { key: TaskType; label: string }[] = [
-  { key: "script", label: "脚本" },
-  { key: "board", label: "分镜画面" },
-  { key: "voice", label: "旁白" },
-  { key: "preview", label: "动态预览" },
-];
-const STATUSES: { key: Status; label: string }[] = [
-  { key: "unassigned", label: "待分派" },
-  { key: "doing", label: "制作中" },
-  { key: "review", label: "待批准" },
-  { key: "retake", label: "退回" },
-  { key: "done", label: "已完成" },
-];
-const statusLabel = (s: Status) => STATUSES.find((x) => x.key === s)?.label || s;
-const typeLabel = (t: TaskType) => TYPES.find((x) => x.key === t)?.label || t;
-
-/* 成员演示段保留：demo 本机人员表，正式模式 roster */
-type Team = { people: { name: string; job: string; id: string }[] };
+type Team = { people: { name: string; job: string; id: string; role?: string }[] };
 const peopleKey = "huijing6b.production";
 const demoPeople = ref<Team>(
   !demo
@@ -63,29 +53,31 @@ const demoPeople = ref<Team>(
         } catch { /* 本机数据损坏时用默认演示人员 */ }
         return {
           people: [
-            { name: "我", job: "项目经理", id: "me" },
-            { name: "小满", job: "编剧", id: "writer" },
-            { name: "林川", job: "分镜师", id: "artist" },
+            { name: "我", job: "项目经理", id: "me", role: "OWNER" },
+            { name: "小满", job: "编剧", id: "writer", role: "ADMIN" },
+            { name: "林川", job: "分镜师", id: "artist", role: "MEMBER" },
           ],
         };
       })(),
 );
 watch(demoPeople, (value) => {
   if (!demo) return;
-  try {
-    localStorage.setItem(peopleKey, JSON.stringify(value));
-  } catch {
-    say("空间不足，成员未保存");
-  }
+  try { localStorage.setItem(peopleKey, JSON.stringify(value)); }
+  catch { say("空间不足，成员未保存"); }
 }, { deep: true });
 const people = computed(() =>
-  demo ? demoPeople.value.people : roster.value.map((m) => ({ id: m.id, name: m.displayName, job: m.job })),
+  demo ? demoPeople.value.people : roster.value.map((m) => ({ id: m.id, name: m.displayName, job: m.job, role: m.role })),
 );
-const nameOf = (id: string) => people.value.find((m) => m.id === id)?.name || id;
+const nameOf = (id: string) => people.value.find((m) => m.id === id)?.name || (id ? "已离开成员" : "未分派");
+const jobOf = (id: string) => people.value.find((m) => m.id === id)?.job || "";
+const roleLabelOf = (id: string) => {
+  const r = people.value.find((m) => m.id === id)?.role;
+  return r === "OWNER" ? "所有者" : r === "ADMIN" ? "管理员" : r === "MEMBER" ? "成员" : "";
+};
+const titleOf = (id: string) => [roleLabelOf(id), jobOf(id)].filter(Boolean).join("·") || "未设置职位";
 const COLORS = ["#315bdb", "#b06a1e", "#7a5aa0", "#2e7d46", "#b03a5b", "#1e7a8a"];
 const colorOf = (id: string) => COLORS[Math.max(0, people.value.findIndex((m) => m.id === id)) % COLORS.length];
 const initialOf = (id: string) => (nameOf(id) || "?").slice(0, 1);
-
 const toast = ref("");
 let toastTimer = 0;
 function say(msg: string) {
@@ -93,7 +85,6 @@ function say(msg: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (toast.value = ""), 4200);
 }
-
 const docs = computed(() =>
   store.d.docs.filter((d) => {
     if (props.projectId && d.parent !== props.projectId) return false;
@@ -112,309 +103,205 @@ function openProject(d: Doc) {
   const p = projectOf(d);
   if (p) router.push("/project/" + p.id);
 }
-
-/* 矩阵行：每文档脚本行（shotId=""）+ 每镜头一行 */
-type Row = { doc: Doc; shotId: string; label: string; meta: string };
-const rows = computed<Row[]>(() =>
-  docs.value.flatMap((d) => [
-    { doc: d, shotId: "", label: "脚本", meta: d.name + " · " + (projectOf(d)?.name || "") },
-    ...d.shots.map((s, i) => ({
-      doc: d,
-      shotId: s.id,
-      label: "镜头 " + (i + 1) + (s.title ? " · " + s.title : ""),
-      meta: d.name + (s.sec ? " · " + s.sec + " 秒" : ""),
-    })),
-  ]),
-);
-
-/* 任务数据：后端 /frame/shot-tasks，demo 本地同结构 */
-const role = ref<Role>(demo ? "OWNER" : "MEMBER");
-const tasks = ref<ShotTask[]>([]);
-const loading = ref(true);
-const loadFailed = ref(false);
-const busy = ref(false);
-const taskKey = (docId: string, shotId: string, taskType: TaskType) => docId + "|" + shotId + "|" + taskType;
-const taskMap = computed(() => new Map(tasks.value.map((t) => [taskKey(t.docId, t.shotId, t.taskType), t])));
-function cellTask(row: Row, taskType: TaskType): ShotTask {
-  return (
-    taskMap.value.get(taskKey(row.doc.id, row.shotId, taskType)) || {
-      docId: row.doc.id,
-      shotId: row.shotId,
-      taskType,
-      assignees: [],
-      status: "unassigned",
-      due: "",
-      comments: [],
-    }
-  );
-}
-const normalize = (t: Partial<ShotTask> & Pick<ShotTask, "docId" | "shotId" | "taskType">): ShotTask => ({
-  docId: t.docId,
-  shotId: t.shotId,
-  taskType: t.taskType,
-  assignees: t.assignees || [],
-  status: t.status || "unassigned",
-  due: t.due || "",
-  comments: t.comments || [],
-});
-function upsert(t: ShotTask) {
-  const k = taskKey(t.docId, t.shotId, t.taskType);
-  const i = tasks.value.findIndex((x) => taskKey(x.docId, x.shotId, x.taskType) === k);
-  if (i >= 0) tasks.value.splice(i, 1, t);
-  else tasks.value.push(t);
-}
-const demoTaskKey = "huijing.shotTasks.v1";
-function persistDemo() {
-  try {
-    localStorage.setItem(demoTaskKey, JSON.stringify({ role: role.value, tasks: tasks.value }));
-  } catch {
-    say("空间不足，分工未保存到本机");
-  }
-}
-async function load() {
-  loading.value = true;
-  loadFailed.value = false;
-  if (demo) {
-    role.value = "OWNER";
-    try {
-      const saved = JSON.parse(localStorage.getItem(demoTaskKey) || "null");
-      tasks.value = Array.isArray(saved?.tasks) ? saved.tasks.map(normalize) : [];
-    } catch {
-      tasks.value = [];
-    }
-    loading.value = false;
-    return;
-  }
-  try {
-    const data = await api<{ role: Role; tasks: ShotTask[] }>("/frame/shot-tasks");
-    role.value = data.role || "MEMBER";
-    tasks.value = (data.tasks || []).map(normalize);
-  } catch (e) {
-    loadFailed.value = true;
-    say("分工加载失败：" + (e instanceof Error ? e.message : "请重试") + "。矩阵暂不可用，未显示假数据。");
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(load);
-
-/* 权限：OWNER 分派+批准，ADMIN 分派+退回不批准，MEMBER 只推进自己任务 */
-const canAssign = computed(() => role.value === "OWNER" || role.value === "ADMIN");
-const canApprove = computed(() => role.value === "OWNER");
-const permText = computed(() =>
-  role.value === "OWNER"
-    ? "所有者权限：可分派（指派 / 批量 / 截止）、退回与批准完成。"
-    : role.value === "ADMIN"
-      ? "管理员权限：可分派（指派 / 批量 / 截止）与退回，不能批准——只有所有者能批准。"
-      : "成员权限：不能分派，只能推进自己任务（制作中 / 提交待批准）与评论；他人格子只读。",
-);
-const isMine = (t: ShotTask) => !!actor.value && t.assignees.includes(actor.value);
-function canSetStatus(t: ShotTask, s: Status) {
-  if (canAssign.value) return s !== "done" || canApprove.value;
-  return isMine(t) && (s === "doing" || s === "review");
-}
-function statusHint(t: ShotTask, s: Status) {
-  if (s === "done" && !canApprove.value) return "只有所有者能批准";
-  if (!canAssign.value && isMine(t)) return "成员只能推进制作中 / 提交待批准";
-  if (!canAssign.value) return "他人任务只读";
+const thumbOf = (d: Doc) => d.shots.find((s) => s.images?.[0])?.images[0] || "";
+const commentCount = (d: Doc) =>
+  (d.comments?.length || 0) + d.shots.reduce((n, s) => n + (s.comments?.length || 0), 0);
+const assignOf = (d: Doc) => d.assignment || { owner: "", reviewer: "", due: "" };
+const statusLabel = (d: Doc) =>
+  d.status === "制作中" ? "制作中"
+  : d.status === "审阅中" ? "待审阅"
+  : d.status === "要求修改" ? "已打回"
+  : d.status === "已完成" ? "已完成"
+  : assignOf(d).owner ? "待开始" : "待分派";
+const statusCls = (d: Doc) =>
+  d.status === "制作中" ? "doing"
+  : d.status === "审阅中" ? "review"
+  : d.status === "要求修改" ? "retake"
+  : d.status === "已完成" ? "done" : "todo";
+const isOverdue = (d: Doc) => d.status !== "已完成" && !!assignOf(d).due && assignOf(d).due < today();
+type Act = { id: string; label: string; cls: string };
+const selfReview = (d: Doc) => !!assignOf(d).owner && assignOf(d).owner === assignOf(d).reviewer;
+const actionsOf = (d: Doc): Act[] => {
+  const acts: Act[] = [];
+  const mine = !!actor.value && assignOf(d).owner === actor.value;
+  const reviewer = !!actor.value && assignOf(d).reviewer === actor.value;
+  if (selfReview(d)) return acts;
+  if (mine && (d.status === "草稿" || !d.status)) acts.push({ id: "edit", label: "开始制作", cls: "pri" });
+  if (mine && d.status === "要求修改") acts.push({ id: "edit", label: "开始修改", cls: "pri" });
+  if (mine && d.status === "制作中") acts.push({ id: "submit", label: "提交审阅", cls: "pri" });
+  if (!mine && d.status === "审阅中" && canApprove.value) acts.push({ id: "approve", label: "通过", cls: "approve" });
+  if (!mine && d.status === "审阅中" && (reviewer || canApprove.value)) acts.push({ id: "retake", label: "打回", cls: "danger" });
+  if (!mine && d.status === "已完成" && canApprove.value) acts.push({ id: "retake", label: "打回重做", cls: "danger" });
+  return acts;
+};
+const waitHintOf = (d: Doc): string => {
+  const mine = !!actor.value && assignOf(d).owner === actor.value;
+  const reviewer = !!actor.value && assignOf(d).reviewer === actor.value;
+  if (selfReview(d)) return "自审状态：负责人与审阅人同一人，请改审阅人后再推进";
+  if (!mine && d.status === "要求修改" && (reviewer || canAssign.value)) return "等待负责人修改";
+  if (mine && d.status === "审阅中") return "等待审阅";
+  if (!mine && d.status === "制作中" && (reviewer || canAssign.value)) return "等待负责人提交";
   return "";
-}
-
-/* 保存：失败明示、不伪装成功（本地不先行改） */
-async function save(next: ShotTask, comment?: string): Promise<boolean> {
-  if (busy.value) return false;
-  busy.value = true;
+};
+const busyIds = ref<Set<string>>(new Set());
+type Patch = { owner?: string; reviewer?: string; due?: string; action?: string; comment?: string };
+async function save(d: Doc, patch: Patch): Promise<boolean> {
+  if (busyIds.value.has(d.id)) return false;
+  busyIds.value = new Set(busyIds.value).add(d.id);
   try {
+    const cur = assignOf(d);
+    const next = {
+      owner: patch.owner ?? cur.owner,
+      reviewer: patch.reviewer ?? cur.reviewer,
+      due: patch.due ?? cur.due,
+    };
     if (demo) {
-      const t = normalize(next);
-      if (comment) t.comments = [...t.comments, { author: actor.value, text: comment, at: new Date().toISOString() }];
-      upsert(t);
-      persistDemo();
+      d.assignment = next;
+      if (patch.action === "edit") d.status = "制作中";
+      if (patch.action === "submit") d.status = "审阅中";
+      if (patch.action === "approve") d.status = "已完成";
+      if (patch.action === "retake") {
+        d.status = "要求修改";
+        d.comments = [...(d.comments || []), {
+          text: patch.comment || "", done: false, offset: null,
+          authorId: actor.value, createdAt: Date.now(), version: d.version || 1,
+        }];
+      }
+      store.touch(d);
     } else {
-      const saved = await api<ShotTask>("/frame/shot-tasks", "PUT", {
-        docId: next.docId,
-        shotId: next.shotId,
-        taskType: next.taskType,
-        assignees: next.assignees,
-        status: next.status,
+      await flush(store.d);
+      const saved = await api<{
+        status: string;
+        assignment: { owner: string; reviewer: string; due: string };
+        revision: number;
+      }>("/frame/doc-tasks", "PUT", {
+        docId: d.id,
+        owner: next.owner,
+        reviewer: next.reviewer,
         due: next.due,
-        ...(comment ? { comment } : {}),
+        ...(patch.action ? { action: patch.action } : {}),
+        ...(patch.comment ? { comment: patch.comment } : {}),
+        title: (projectOf(d)?.name ? projectOf(d)!.name + " · " : "") + d.name,
       });
-      upsert(normalize(saved));
+      suppressNextSave();
+      d.assignment = saved.assignment;
+      d.status = saved.status;
+      if (patch.action === "retake" && patch.comment)
+        d.comments = [...(d.comments || []), {
+          text: patch.comment, done: false, offset: null,
+          authorId: actor.value, createdAt: Date.now(), version: d.version || 1,
+        }];
+      applyVersionResult(saved.revision, d);
     }
     return true;
   } catch (e) {
     say("保存失败：" + (e instanceof Error ? e.message : "请重试") + "。本次修改未生效。");
     return false;
   } finally {
-    busy.value = false;
+    const next = new Set(busyIds.value);
+    next.delete(d.id);
+    busyIds.value = next;
   }
 }
-
-/* 视图与筛选 */
-const view = ref<"matrix" | "todo">("matrix");
-const fMine = ref(false);
-const fRetake = ref(false);
-const fType = ref<TaskType | "">("");
-const shownTypes = computed(() => (fType.value ? TYPES.filter((t) => t.key === fType.value) : TYPES));
-function cellVisible(t: ShotTask) {
-  if (fMine.value && !isMine(t)) return false;
-  if (fRetake.value && t.status !== "retake") return false;
-  return true;
+const menu = ref<{ docId: string; field: "owner" | "reviewer" } | null>(null);
+function toggleMenu(d: Doc, field: "owner" | "reviewer") {
+  if (!canAssign.value) { say("分派只有所有者和管理员能做。"); return; }
+  menu.value = menu.value?.docId === d.id && menu.value.field === field ? null : { docId: d.id, field };
 }
-const shownRows = computed(() =>
-  rows.value.filter((r) => shownTypes.value.some((t) => cellVisible(cellTask(r, t.key)))),
-);
-const fmtDue = (s: string) => {
-  const [, m, d] = s.split("-").map(Number);
-  return m ? m + "/" + d : s;
-};
-const isOverdue = (t: ShotTask) => t.status !== "done" && !!t.due && t.due < today();
-
-const workload = computed(() =>
-  people.value.map((m) => {
-    const mine = tasks.value.filter((t) => t.assignees.includes(m.id));
-    const done = mine.filter((t) => t.status === "done").length;
-    return { ...m, n: mine.length, done, pct: mine.length ? Math.round((done / mine.length) * 100) : 0 };
-  }),
-);
-
-/* 我的待办：待批准 → 退回 → 制作中 → 逾期 */
-const todo = computed(() => {
-  const rank = (t: ShotTask) =>
-    t.status === "review" ? 0 : t.status === "retake" ? 1 : t.status === "doing" ? 2 : isOverdue(t) ? 3 : 4;
-  return tasks.value
-    .filter((t) => isMine(t) && t.status !== "done" && t.status !== "unassigned")
-    .map((t) => ({ t, row: rows.value.find((r) => r.doc.id === t.docId && r.shotId === t.shotId) }))
-    .filter((x): x is { t: ShotTask; row: Row } => !!x.row)
-    .sort((a, b) => rank(a.t) - rank(b.t) || Number(isOverdue(b.t)) - Number(isOverdue(a.t)) || (a.t.due || "9999").localeCompare(b.t.due || "9999"));
-});
-
-/* Ctrl/⌘ 多选批量指派（仅可分派者） */
-const selected = ref<Set<string>>(new Set());
-const batchWho = ref("");
-watch(canAssign, (ok) => {
-  if (!ok) selected.value = new Set();
-});
-function onCellClick(e: MouseEvent, row: Row, taskType: TaskType) {
-  if ((e.ctrlKey || e.metaKey) && canAssign.value) {
-    const k = taskKey(row.doc.id, row.shotId, taskType);
-    const next = new Set(selected.value);
-    if (next.has(k)) next.delete(k);
-    else next.add(k);
-    selected.value = next;
-    return;
-  }
-  openDrawer(row, taskType);
+async function pickPerson(d: Doc, field: "owner" | "reviewer", id: string) {
+  menu.value = null;
+  if (assignOf(d)[field] === id) return;
+  const other = field === "owner" ? assignOf(d).reviewer : assignOf(d).owner;
+  if (id && id === other) { say("负责人与审阅人不能是同一人，请换一位审阅人。"); return; }
+  if (await save(d, { [field]: id }))
+    say(id
+      ? "已分派" + (field === "owner" ? "负责人 " : "审阅人 ") + nameOf(id) + "（" + titleOf(id) + "），已通知。"
+      : (field === "owner" ? "负责人已取消。" : "审阅人已取消。"));
 }
-async function batchAssign() {
-  if (!batchWho.value || !selected.value.size || busy.value) return;
-  const cells = [...selected.value].map((k) => {
-    const [docId, shotId, taskType] = k.split("|");
-    return { docId, shotId, taskType: taskType as TaskType };
-  });
-  busy.value = true;
-  try {
-    if (demo) {
-      for (const c of cells) {
-        const row = rows.value.find((r) => r.doc.id === c.docId && r.shotId === c.shotId);
-        if (!row) continue;
-        const cur = cellTask(row, c.taskType);
-        const assignees = cur.assignees.includes(batchWho.value) ? cur.assignees : [...cur.assignees, batchWho.value];
-        upsert({ ...cur, assignees, status: cur.status === "unassigned" ? "doing" : cur.status });
-      }
-      persistDemo();
-    } else {
-      const data = await api<{ tasks: ShotTask[] }>("/frame/shot-tasks/batch", "PUT", {
-        cells,
-        assignees: [batchWho.value],
-      });
-      (data.tasks || []).map(normalize).forEach(upsert);
-    }
-    say("已批量指派 " + cells.length + " 个任务给 " + nameOf(batchWho.value) + "。");
-    selected.value = new Set();
-  } catch (e) {
-    say("批量指派失败：" + (e instanceof Error ? e.message : "请重试") + "。未生效，选择已保留。");
-  } finally {
-    busy.value = false;
-  }
+async function setDue(d: Doc, due: string) {
+  if (!canAssign.value) { say("截止日期只有所有者和管理员能改。"); return; }
+  if (assignOf(d).due === due) return;
+  if (await save(d, { due })) say(due ? "截止已设为 " + due + "。" : "截止已清除。");
 }
-
-/* 右侧抽屉 */
-const drawerKey = ref("");
-const retakeOpen = ref(false);
+const retakeDocId = ref("");
 const retakeText = ref("");
-const commentText = ref("");
-function openDrawer(row: Row, taskType: TaskType) {
-  drawerKey.value = taskKey(row.doc.id, row.shotId, taskType);
-  retakeOpen.value = false;
-  retakeText.value = "";
-  commentText.value = "";
-}
-const cur = computed(() => {
-  if (!drawerKey.value) return null;
-  const [docId, shotId, taskType] = drawerKey.value.split("|") as [string, string, TaskType];
-  const row = rows.value.find((r) => r.doc.id === docId && r.shotId === shotId);
-  if (!row) return null;
-  return { row, task: cellTask(row, taskType) };
-});
-async function toggleAssignee(id: string) {
-  if (!cur.value || !canAssign.value) return;
-  const t = cur.value.task;
-  const assignees = t.assignees.includes(id) ? t.assignees.filter((x) => x !== id) : [...t.assignees, id];
-  const status: Status =
-    assignees.length && t.status === "unassigned" ? "doing" : !assignees.length && t.status === "doing" ? "unassigned" : t.status;
-  await save({ ...t, assignees, status });
-}
-async function setStatus(s: Status) {
-  if (!cur.value || !canSetStatus(cur.value.task, s)) return;
-  if (s === "retake") {
-    retakeOpen.value = true;
+async function runAction(d: Doc, a: Act) {
+  if (a.id === "retake") {
+    retakeDocId.value = retakeDocId.value === d.id ? "" : d.id;
+    retakeText.value = "";
     return;
   }
-  if (await save({ ...cur.value.task, status: s })) say("已改为" + statusLabel(s) + "。");
+  if (await save(d, { action: a.id }))
+    say(a.id === "edit" ? "已开始，状态制作中。"
+      : a.id === "submit" ? "已提交待审阅，已通知审阅人与上级。"
+      : "已通过，状态已完成，已通知负责人。");
 }
-async function confirmRetake() {
+async function confirmRetake(d: Doc) {
   const text = retakeText.value.trim();
-  if (!cur.value || !text) return;
-  if (await save({ ...cur.value.task, status: "retake" }, text)) {
-    retakeOpen.value = false;
+  if (!text) return;
+  if (await save(d, { action: "retake", comment: text })) {
+    retakeDocId.value = "";
     retakeText.value = "";
-    say("已退回，意见已记录为评论。");
+    say("已打回，意见已记入文档评论并通知负责人。");
   }
 }
-async function setDue(due: string) {
-  if (!cur.value || !canAssign.value) return;
-  await save({ ...cur.value.task, due });
+const view = ref<"docs" | "todo" | "notice">("docs");
+const todoGroups = computed(() => {
+  const retake = docs.value.filter((d) => assignOf(d).owner === actor.value && d.status === "要求修改");
+  const review = docs.value.filter(
+    (d) => d.status === "审阅中" && assignOf(d).owner !== actor.value && (assignOf(d).reviewer === actor.value || canApprove.value) && !retake.includes(d),
+  );
+  const mine = docs.value.filter(
+    (d) => assignOf(d).owner === actor.value && d.status !== "已完成" && !retake.includes(d) && !review.includes(d),
+  );
+  const byDue = (a: Doc, b: Doc) =>
+    Number(isOverdue(b)) - Number(isOverdue(a)) ||
+    (assignOf(a).due || "9999").localeCompare(assignOf(b).due || "9999");
+  return [
+    { key: "retake", label: "被打回", docs: retake.sort(byDue) },
+    { key: "review", label: "待我审阅", docs: review.sort(byDue) },
+    { key: "mine", label: "我的任务", docs: mine.sort(byDue) },
+  ].filter((g) => g.docs.length);
+});
+const todoCount = computed(() => todoGroups.value.reduce((n, g) => n + g.docs.length, 0));
+type Notice = { id: string; title: string; actor: string; action: string; preview: string; seen: boolean; sent: number; docId: string; shotId?: string };
+const notices = ref<Notice[]>([]);
+const unread = computed(() => notices.value.filter((n) => !n.seen).length);
+async function loadNotices() {
+  if (demo) return;
+  try {
+    const data = await api<{ inbox: Notice[] }>("/frame/inbox");
+    notices.value = (data.inbox || []).filter((n) =>
+      ["被分派", "待审阅", "被打回", "已通过"].includes(n.action),
+    );
+  } catch { /* 通知加载失败不挡分工 */ }
 }
-async function submitComment() {
-  const text = commentText.value.trim();
-  if (!cur.value || !text) return;
-  if (await save({ ...cur.value.task }, text)) commentText.value = "";
-}
-function onCommentKey(e: KeyboardEvent) {
-  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
-    e.preventDefault();
-    submitComment();
+onMounted(loadNotices);
+async function openNotice(n: Notice) {
+  if (!n.seen) {
+    n.seen = true;
+    api("/frame/inbox/seen", "POST", [n.id]).catch(() => {});
   }
+  const d = docs.value.find((x) => x.id === n.docId);
+  if (d) openProject(d);
+  else say(n.action + "：" + n.title);
 }
-const fmtAt = (at: string) => {
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? at : d.getMonth() + 1 + "/" + d.getDate() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+const fmtSent = (sent: number) => {
+  const d = new Date(sent);
+  return Number.isNaN(d.getTime()) ? "" : d.getMonth() + 1 + "/" + d.getDate() + " " +
+    String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 };
-
-/* 成员演示段添加 */
 const name = ref(""), job = ref("剪辑师");
 function add() {
   if (!name.value.trim() || !job.value.trim()) return;
   demoPeople.value.people.push({ id: crypto.randomUUID(), name: name.value.trim(), job: job.value.trim() });
   name.value = "";
 }
-const memberCount = (id: string, pred: (t: ShotTask) => boolean) =>
-  tasks.value.filter((t) => t.assignees.includes(id) && pred(t)).length;
+const memberDocCount = (id: string) =>
+  docs.value.filter((d) => assignOf(d).owner === id && d.status !== "已完成").length;
 </script>
 <template>
-  <section class="tm" :class="{ embedded: props.embedded }" @keydown.esc="drawerKey = ''">
+  <section class="tm" :class="{ embedded: props.embedded }" @keydown.esc="menu = null; retakeDocId = ''">
     <div class="row head" v-if="!props.embedded">
       <Users /><strong>{{ props.members ? "成员与岗位" : "任务与分工" }}</strong>
       <small>{{ demo ? "本机模拟" : "团队成员" }} · {{ people.length }} 人</small>
@@ -423,288 +310,331 @@ const memberCount = (id: string, pred: (t: ShotTask) => boolean) =>
         {{ props.members ? "返回分工" : "团队管理" }}
       </button>
     </div>
-    <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+    <p v-if="toast" class="tmToast" role="status">{{ toast }}</p>
     <template v-if="props.members">
       <p class="note">岗位用于分工，不改变账号权限。添加的成员仅用于本机演示，不发送邀请。</p>
-      <form class="row" @submit.prevent="add">
-        <input required v-model="name" maxlength="20" placeholder="成员姓名" aria-label="成员姓名" />
-        <input required v-model="job" maxlength="20" placeholder="岗位" aria-label="岗位" />
-        <button class="btn pri"><Plus />添加成员</button>
+      <form class="row addRow" @submit.prevent="add">
+        <input v-model="name" placeholder="成员姓名" aria-label="成员姓名" />
+        <input v-model="job" placeholder="岗位" aria-label="岗位" />
+        <button class="btn pri" type="submit">添加成员</button>
       </form>
-      <div class="person" v-for="m in people" :key="m.id">
-        <b>{{ m.name }}</b>
-        <input v-model="m.job" maxlength="20" :aria-label="m.name + '的岗位'" />
-        <span>负责 {{ memberCount(m.id, (t) => t.status !== "done") }} 项</span>
-        <span>待批准 {{ memberCount(m.id, (t) => t.status === "review") }} 项</span>
+      <div class="memberList">
+        <div v-for="m in people" :key="m.id" class="memberRow">
+          <span class="avatar" :style="{ background: colorOf(m.id) }">{{ initialOf(m.id) }}</span>
+          <span class="memberMain"><strong>{{ m.name }}</strong><small>{{ titleOf(m.id) }}</small></span>
+          <small class="memberMeta">负责 {{ memberDocCount(m.id) }} 个文档</small>
+        </div>
       </div>
     </template>
     <template v-else>
-      <p class="sub">项目进度在首页看板看，团队管理只分派任务给成员：矩阵按镜头 × 工种分派，待办看自己的活。编辑与审阅点镜头行进项目页。</p>
-      <div class="bar">
-        <span class="seg" role="tablist" aria-label="分工视图">
-          <button role="tab" :aria-selected="view === 'matrix'" :class="{ on: view === 'matrix' }" @click="view = 'matrix'">矩阵</button>
-          <button role="tab" :aria-selected="view === 'todo'" :class="{ on: view === 'todo' }" @click="view = 'todo'">我的待办</button>
-        </span>
-        <button class="chip" :class="{ on: fMine }" :aria-pressed="fMine" @click="fMine = !fMine">只看我的</button>
-        <button class="chip" :class="{ on: fRetake }" :aria-pressed="fRetake" @click="fRetake = !fRetake">只看退回</button>
-        <select v-model="fType" aria-label="工种筛选">
-          <option value="">全部工种</option>
-          <option v-for="t in TYPES" :key="t.key" :value="t.key">{{ t.label }}</option>
-        </select>
-      </div>
-      <p class="perm">{{ permText }}</p>
-      <p v-if="loading" class="note">正在加载分工…</p>
-      <p v-else-if="loadFailed" class="note">分工加载失败，未显示假数据。<button class="btn" @click="load">重试</button></p>
-      <p v-else-if="!docs.length" class="note">先新建项目，再在项目里创建脚本或分镜，就可以在这里分派任务。</p>
-      <template v-else>
-        <div v-if="view === 'matrix'" class="glass scroll">
-          <table aria-label="镜头工种分工矩阵">
-            <thead>
-              <tr><th>镜头 / 工种</th><th v-for="t in shownTypes" :key="t.key">{{ t.label }}</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in shownRows" :key="row.doc.id + '|' + row.shotId">
-                <td class="rowh">
-                  <button @click="openProject(row.doc)" :title="'进入项目页编辑审阅：' + row.label">
-                    {{ row.label }}<small>{{ row.meta }} · 点进项目页编辑审阅</small>
-                  </button>
-                </td>
-                <td v-for="t in shownTypes" :key="t.key">
-                  <button
-                    v-if="cellVisible(cellTask(row, t.key))"
-                    class="cell"
-                    :class="['s-' + cellTask(row, t.key).status, { sel: selected.has(taskKey(row.doc.id, row.shotId, t.key)) }]"
-                    :aria-label="row.label + ' ' + t.label + ' ' + statusLabel(cellTask(row, t.key).status)"
-                    @click="onCellClick($event, row, t.key)"
-                  >
-                    <span v-if="cellTask(row, t.key).assignees.length" class="avas">
-                      <span
-                        v-for="id in cellTask(row, t.key).assignees.slice(0, 3)"
-                        :key="id"
-                        class="av"
-                        :style="{ background: colorOf(id) }"
-                        :title="nameOf(id)"
-                      >{{ initialOf(id) }}</span>
-                      <span v-if="cellTask(row, t.key).assignees.length > 3" class="more">+{{ cellTask(row, t.key).assignees.length - 3 }}</span>
-                    </span>
-                    <span v-else>未指派</span>
-                    <span>{{ statusLabel(cellTask(row, t.key).status) }}</span>
-                    <span v-if="cellTask(row, t.key).comments.length" class="cmtN"><MessageSquare :size="13" />{{ cellTask(row, t.key).comments.length }}</span>
-                    <span v-if="cellTask(row, t.key).due" class="due" :class="{ late: isOverdue(cellTask(row, t.key)) }">
-                      {{ fmtDue(cellTask(row, t.key).due) }}{{ isOverdue(cellTask(row, t.key)) ? " 逾期" : "" }}
-                    </span>
-                  </button>
-                  <span v-else class="dash">—</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="!shownRows.length" class="note">当前筛选下没有任务。</p>
-          <div class="legend">
-            <span v-for="s in STATUSES" :key="s.key"><span class="dot" :class="'s-' + s.key" />{{ s.label }}</span>
-          </div>
-        </div>
-        <div v-else class="glass todo" aria-label="我的待办">
-          <div v-for="{ t, row } in todo" :key="taskKey(t.docId, t.shotId, t.taskType)" class="trow">
-            <button class="tmain" @click="openDrawer(row, t.taskType)">
-              <span class="pill" :class="'s-' + t.status">{{ statusLabel(t.status) }}</span>
-              <b>{{ row.label }}</b>
-              <span>{{ typeLabel(t.taskType) }}</span>
-              <span class="note">{{ row.meta }}</span>
-              <span v-if="t.due" class="due" :class="{ late: isOverdue(t) }">{{ fmtDue(t.due) }} 截止{{ isOverdue(t) ? " · 已逾期" : "" }}</span>
-            </button>
-            <button class="btn" @click="openProject(row.doc)">进项目页</button>
-          </div>
-          <p v-if="!todo.length" class="note">没有待办。指派给你的任务会按待批准、退回、制作中、逾期的顺序出现在这里。</p>
-        </div>
-        <div class="work" aria-label="成员工作量">
-          <div v-for="w in workload" :key="w.id" class="wcard">
-            <span class="av" :style="{ background: colorOf(w.id) }">{{ initialOf(w.id) }}</span>
-            <b>{{ w.name }}</b> · {{ w.n }} 个任务 · 完成 {{ w.done }}
-            <div class="track"><div class="fill" :style="{ width: w.pct + '%' }" /></div>
-          </div>
-        </div>
-        <div v-if="canAssign && selected.size" class="batch" role="status">
-          <span>已选 {{ selected.size }} 个格子</span>
-          <select v-model="batchWho" aria-label="批量指派给">
-            <option value="">选择成员</option>
-            <option v-for="m in people" :key="m.id" :value="m.id">指派给 {{ m.name }}</option>
-          </select>
-          <button class="batchGo" :disabled="!batchWho || busy" @click="batchAssign">批量指派</button>
-          <button class="batchClear" @click="selected = new Set()">取消选择</button>
-        </div>
-        <p class="note">
-          <template v-if="canAssign">提示：按住 Ctrl/⌘ 点格子可多选批量指派；点格子打开抽屉改负责人、状态、截止与评论。</template>
-          <template v-else>提示：点自己的格子可推进状态与评论；分派只有所有者和管理员能做。</template>
-          受限成员角色后端尚未接通，当前按普通成员权限显示。
-        </p>
-      </template>
-    </template>
-
-    <div v-if="cur" class="veil" @click.self="drawerKey = ''">
-      <aside class="panel" role="dialog" aria-modal="true" :aria-label="cur.row.label + ' ' + typeLabel(cur.task.taskType) + '任务'">
-        <button class="btn close" aria-label="关闭" @click="drawerKey = ''"><X :size="16" />关闭</button>
-        <h3>{{ cur.row.label }} · {{ typeLabel(cur.task.taskType) }}</h3>
-        <p class="meta">
-          {{ cur.row.meta }} · 状态 {{ statusLabel(cur.task.status) }}
-          <template v-if="cur.task.due"> · {{ fmtDue(cur.task.due) }} 截止{{ isOverdue(cur.task) ? "（已逾期）" : "" }}</template>
-        </p>
-        <button class="btn" @click="openProject(cur.row.doc)">进项目页编辑审阅</button>
-
-        <div class="lbl">负责人（可多选）</div>
-        <div v-if="canAssign" class="mem">
-          <button
-            v-for="m in people"
-            :key="m.id"
-            :class="{ on: cur.task.assignees.includes(m.id) }"
-            :aria-pressed="cur.task.assignees.includes(m.id)"
-            :disabled="busy"
-            @click="toggleAssignee(m.id)"
-          >
-            <span class="av" :style="{ background: colorOf(m.id) }">{{ initialOf(m.id) }}</span>{{ m.name }}
+      <div class="toolbar">
+        <div class="seg" role="tablist" aria-label="分工视图">
+          <button role="tab" :aria-selected="view === 'docs'" :class="{ on: view === 'docs' }" @click="view = 'docs'">分工</button>
+          <button role="tab" :aria-selected="view === 'todo'" :class="{ on: view === 'todo' }" @click="view = 'todo'">
+            我的待办<span v-if="todoCount" class="badge">{{ todoCount }}</span>
+          </button>
+          <button role="tab" :aria-selected="view === 'notice'" :class="{ on: view === 'notice' }" @click="view = 'notice'; loadNotices()">
+            通知<span v-if="unread" class="badge hot">{{ unread }}</span>
           </button>
         </div>
-        <p v-else class="note">
-          {{ cur.task.assignees.length ? cur.task.assignees.map(nameOf).join("、") : "未指派" }}。分派只有所有者和管理员能做，你不能改负责人。
-        </p>
-
-        <div class="lbl">状态</div>
-        <div class="sts">
-          <button
-            v-for="s in STATUSES"
-            :key="s.key"
-            class="stBtn"
-            :class="['s-' + s.key, { on: cur.task.status === s.key }]"
-            :disabled="busy || !canSetStatus(cur.task, s.key)"
-            :title="canSetStatus(cur.task, s.key) ? '' : statusHint(cur.task, s.key)"
-            @click="setStatus(s.key)"
-          >{{ s.label }}</button>
+        <p class="perm">{{ permText }}点文档行进项目页编辑与审阅。</p>
+      </div>
+      <template v-if="view === 'notice'">
+        <p v-if="demo" class="empty">演示模式不发送通知；正式团队空间里被分派、待审阅、被打回、已通过会在这里出现。</p>
+        <p v-else-if="!notices.length" class="empty">暂无通知。被分派、待审阅、被打回、已通过会在这里出现。</p>
+        <div v-else class="noticeList">
+          <button v-for="n in notices" :key="n.id" class="notice" :class="{ seen: n.seen }" @click="openNotice(n)">
+            <span class="dot" :class="{ hot: !n.seen }" />
+            <span class="noticeMain">
+              <strong>{{ n.action }} · {{ n.title }}</strong>
+              <small>{{ n.actor }}<template v-if="n.preview"> · {{ n.preview }}</template></small>
+            </span>
+            <small class="noticeTime">{{ fmtSent(n.sent) }}</small>
+          </button>
         </div>
-        <p v-if="role === 'ADMIN'" class="note">管理员可分派与退回，但不能批准完成，只有所有者能批准。</p>
-        <p v-else-if="!canAssign && isMine(cur.task)" class="note">这是你的任务：可改制作中 / 提交待批准，看退回意见后改完重交。</p>
-        <p v-else-if="!canAssign" class="note">他人任务，只读。</p>
-
-        <div v-if="retakeOpen" class="retakeBox">
-          <div class="lbl">退回意见（必填）</div>
-          <textarea v-model="retakeText" rows="3" placeholder="写清要改什么" aria-label="退回意见" />
-          <div class="row" style="margin-top:10px">
-            <button class="btn pri" :disabled="!retakeText.trim() || busy" @click="confirmRetake">确认退回</button>
-            <button class="btn" @click="retakeOpen = false">取消</button>
+      </template>
+      <template v-else>
+        <p v-if="view === 'docs' && !docs.length" class="empty">还没有文档。在项目页新建分镜或脚本后，这里按文档分派负责人。</p>
+        <p v-if="view === 'todo' && !todoGroups.length" class="empty">待办已清空。分派给你的文档、待你审阅和被打回的文档会出现在这里。</p>
+        <template v-for="group in view === 'todo' ? todoGroups : [{ key: 'all', label: '', docs }]" :key="group.key">
+          <h3 v-if="group.label" class="groupTitle">{{ group.label }}<span>{{ group.docs.length }}</span></h3>
+          <div class="docList">
+            <article v-for="d in group.docs" :key="d.id" class="docRow" :class="{ busy: busyIds.has(d.id) }">
+              <button class="docMain" :aria-label="'打开项目页：' + d.name" @click="openProject(d)">
+                <span class="thumb">
+                  <img v-if="thumbOf(d)" :src="src(thumbOf(d))" alt="" draggable="false" />
+                  <span v-else class="thumbFallback">{{ d.type === "脚本" ? "稿" : "镜" }}</span>
+                </span>
+                <span class="docText">
+                  <strong>{{ d.name }}</strong>
+                  <small>{{ projectOf(d)?.name || "未归项目" }} · {{ d.type }} · {{ d.shots.length }} 镜头</small>
+                </span>
+              </button>
+              <div class="peopleCell">
+                <div class="personWrap">
+                  <span class="cellLabel">负责人</span>
+                  <button class="personBtn" :disabled="busyIds.has(d.id)"
+                    :aria-label="'负责人 ' + nameOf(assignOf(d).owner) + ' ' + titleOf(assignOf(d).owner) + (canAssign ? '，点击换人' : '')"
+                    :aria-expanded="menu?.docId === d.id && menu.field === 'owner'"
+                    @click.stop="toggleMenu(d, 'owner')">
+                    <span class="avatar" :class="{ empty: !assignOf(d).owner }"
+                      :style="assignOf(d).owner ? { background: colorOf(assignOf(d).owner) } : undefined">
+                      {{ assignOf(d).owner ? initialOf(assignOf(d).owner) : "+" }}
+                    </span>
+                    <span class="personText">
+                      <strong>{{ nameOf(assignOf(d).owner) }}</strong>
+                      <small v-if="assignOf(d).owner">{{ titleOf(assignOf(d).owner) }}</small>
+                    </span>
+                  </button>
+                  <div v-if="menu?.docId === d.id && menu.field === 'owner'" class="menu" role="menu" aria-label="选择负责人">
+                    <button v-for="m in people" :key="m.id" role="menuitem" @click.stop="pickPerson(d, 'owner', m.id)">
+                      <span class="avatar sm" :style="{ background: colorOf(m.id) }">{{ initialOf(m.id) }}</span>
+                      <span class="menuText"><strong>{{ m.name }}</strong><small>{{ titleOf(m.id) }}</small></span>
+                      <Check v-if="assignOf(d).owner === m.id" class="check" />
+                    </button>
+                    <button v-if="assignOf(d).owner" role="menuitem" class="clear" @click.stop="pickPerson(d, 'owner', '')">
+                      <X class="check" /><span class="menuText"><strong>取消分派</strong></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="personWrap">
+                  <span class="cellLabel">审阅人</span>
+                  <button class="personBtn" :disabled="busyIds.has(d.id)"
+                    :aria-label="'审阅人 ' + nameOf(assignOf(d).reviewer) + ' ' + titleOf(assignOf(d).reviewer) + (canAssign ? '，点击换人' : '')"
+                    :aria-expanded="menu?.docId === d.id && menu.field === 'reviewer'"
+                    @click.stop="toggleMenu(d, 'reviewer')">
+                    <span class="avatar" :class="{ empty: !assignOf(d).reviewer }"
+                      :style="assignOf(d).reviewer ? { background: colorOf(assignOf(d).reviewer) } : undefined">
+                      {{ assignOf(d).reviewer ? initialOf(assignOf(d).reviewer) : "+" }}
+                    </span>
+                    <span class="personText">
+                      <strong>{{ assignOf(d).reviewer ? nameOf(assignOf(d).reviewer) : "未设置" }}</strong>
+                      <small v-if="assignOf(d).reviewer">{{ titleOf(assignOf(d).reviewer) }}</small>
+                    </span>
+                  </button>
+                  <div v-if="menu?.docId === d.id && menu.field === 'reviewer'" class="menu" role="menu" aria-label="选择审阅人">
+                    <button v-for="m in people" :key="m.id" role="menuitem" @click.stop="pickPerson(d, 'reviewer', m.id)">
+                      <span class="avatar sm" :style="{ background: colorOf(m.id) }">{{ initialOf(m.id) }}</span>
+                      <span class="menuText"><strong>{{ m.name }}</strong><small>{{ titleOf(m.id) }}</small></span>
+                      <Check v-if="assignOf(d).reviewer === m.id" class="check" />
+                    </button>
+                    <button v-if="assignOf(d).reviewer" role="menuitem" class="clear" @click.stop="pickPerson(d, 'reviewer', '')">
+                      <X class="check" /><span class="menuText"><strong>取消审阅人</strong></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="statusCell">
+                <span class="pill" :class="statusCls(d)">{{ statusLabel(d) }}</span>
+                <span class="commentCount" :aria-label="commentCount(d) + ' 条评论'">
+                  <MessageSquare class="cIcon" />{{ commentCount(d) }}
+                </span>
+                <div class="actions">
+                  <button v-for="a in actionsOf(d)" :key="a.id" class="btn sm" :class="a.cls"
+                    :disabled="busyIds.has(d.id)" @click.stop="runAction(d, a)">{{ a.label }}</button>
+                  <span v-if="waitHintOf(d)" class="waitHint" :class="{ self: selfReview(d) }">{{ waitHintOf(d) }}</span>
+                </div>
+              </div>
+              <div class="dueCell">
+                <span class="cellLabel">截止</span>
+                <span :class="{ overdue: isOverdue(d) }">
+                  <DatePicker :model-value="assignOf(d).due" placeholder="未设置"
+                    @update:model-value="setDue(d, $event)" />
+                </span>
+                <small v-if="isOverdue(d)" class="overdueText">已逾期</small>
+              </div>
+              <div v-if="retakeDocId === d.id" class="retakeBox">
+                <label :for="'retake-' + d.id">打回意见（必填，会记入文档评论）</label>
+                <textarea :id="'retake-' + d.id" v-model="retakeText" rows="3"
+                  placeholder="写清要改什么，负责人会收到通知" />
+                <div class="retakeActions">
+                  <button class="btn" @click="retakeDocId = ''">取消</button>
+                  <button class="btn dangerSolid" :disabled="!retakeText.trim() || busyIds.has(d.id)"
+                    @click="confirmRetake(d)">确认打回</button>
+                </div>
+              </div>
+            </article>
           </div>
-        </div>
-
-        <div class="lbl">截止日期</div>
-        <DatePicker
-          v-if="canAssign"
-          :model-value="cur.task.due"
-          :disabled="busy"
-          aria-label="截止日期"
-          placeholder="未设置"
-          @update:model-value="setDue"
-        />
-        <p v-else class="note">{{ cur.task.due ? fmtDue(cur.task.due) + " 截止" : "未设置" }}。截止只有所有者和管理员能改。</p>
-
-        <div class="lbl">评论</div>
-        <div v-for="(c, i) in cur.task.comments" :key="i" class="cmt">
-          <b>{{ nameOf(c.author) }}</b><span class="note"> · {{ fmtAt(c.at) }}</span>
-          <div>{{ c.text }}</div>
-        </div>
-        <p v-if="!cur.task.comments.length" class="note">暂无评论。</p>
-        <input
-          v-if="canAssign || isMine(cur.task)"
-          v-model="commentText"
-          type="text"
-          placeholder="写评论，回车发送"
-          aria-label="写评论"
-          :disabled="busy"
-          @keydown="onCommentKey"
-        />
-      </aside>
-    </div>
+        </template>
+      </template>
+    </template>
   </section>
 </template>
 <style scoped>
-.tm{--ds-accent:#315bdb;--ds-accent-soft:#edf2ff;--ds-ink:#242423;--ds-muted:#5f5f58;--ds-line:rgba(36,36,35,.12);color:#242423;border-radius:20px;padding:18px;box-sizing:border-box;font-size:15px;background:radial-gradient(600px 300px at 15% 0%,rgba(49,91,219,.10),transparent),radial-gradient(500px 260px at 90% 10%,rgba(90,160,110,.10),transparent),linear-gradient(160deg,#f4f6fb,#f6f6f1 55%,#f2f4ef)}
-.tm.embedded{padding:14px}
-.tm *{box-sizing:border-box}
-.tm button,.tm input,.tm select,.tm textarea{font:inherit;color:#242423}
-.tm button{cursor:pointer}
-.tm button:disabled{opacity:.45;cursor:not-allowed}
-.tm :focus-visible{outline:2px solid #315bdb;outline-offset:2px}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.head strong{font-size:19px;color:#242423}
-.head small{font-size:12px;color:#5f5f58}
-.grow{flex:1}
-.sub{font-size:13px;color:#5f5f58;line-height:1.6;margin:0 0 14px}
-.note{font-size:13px;color:#5f5f58;line-height:1.6}
-.toast{background:#242423;color:#fff;border-radius:12px;padding:10px 16px;font-size:15px;margin:0 0 12px}
-.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
-.seg{display:inline-flex;background:rgba(255,255,255,.75);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--ds-line);border-radius:999px;padding:3px}
-.seg button{border:0;background:none;border-radius:999px;padding:7px 16px;font-size:15px;color:#242423;min-height:38px;transition:all .22s cubic-bezier(.22,1,.36,1)}
-.seg button.on{background:#242423;color:#fff;font-weight:600}
-.chip{border:1px solid #dcdcd2;background:#fff;border-radius:999px;padding:7px 13px;font-size:13px;min-height:38px;color:#242423}
-.chip.on{background:#edf2ff;border-color:#315bdb;color:#315bdb;font-weight:600}
-.bar select{font-size:13px;color:#242423;border:1px solid #dcdcd2;border-radius:999px;padding:8px 10px;background:#fff;min-height:38px}
-.perm{background:#edf2ff;border:1px solid #c9d8fb;color:#274a9e;border-radius:12px;padding:9px 13px;font-size:13px;margin:0 0 12px;line-height:1.6}
-.glass{background:rgba(255,255,255,.79);border:1px solid #e6e6dd;border-radius:18px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 8px 28px rgba(36,36,35,.05);padding:14px}
-.scroll{overflow-x:auto}
-.tm table{border-collapse:separate;border-spacing:6px;min-width:760px;width:100%}
-.tm th{font-size:13px;color:#5f5f58;text-align:left;padding:2px 6px;font-weight:600}
-.rowh{min-width:160px}
-.rowh button{border:0;background:transparent;text-align:left;padding:6px 2px;font-size:15px;color:#242423;min-height:40px}
-.rowh small{display:block;color:#5f5f58;font-size:13px;margin-top:2px}
-.cell{width:100%;min-height:52px;border:1px solid transparent;border-radius:12px;padding:7px 9px;text-align:left;font-size:13px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;transition:all .2s cubic-bezier(.22,1,.36,1)}
-.cell:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(36,36,35,.08)}
-.cell.sel{outline:2px solid #315bdb;outline-offset:1px}
-.s-unassigned{background:#f0efe8;color:#5f5f58}
-.s-doing{background:#e3ecff;color:#274a9e}
-.s-review{background:#fdf0d3;color:#8a5a12}
-.s-retake{background:#fbe3e0;color:#a03a32}
-.s-done{background:#e0f2e4;color:#27663a}
-.avas{display:inline-flex;align-items:center}
-.av{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;flex:none}
-.avas .av{margin-right:-6px;border:2px solid #fff}
-.more{font-size:12px;margin-left:10px;color:#5f5f58}
-.cmtN{display:inline-flex;align-items:center;gap:3px;font-size:12px}
-.due{margin-left:auto;font-size:12px;color:#5f5f58;white-space:nowrap}
-.due.late{color:#c0453e;font-weight:700}
-.dash{color:#b9b9ae;font-size:13px;padding:0 8px}
-.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:#5f5f58;margin-top:10px}
-.dot{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:4px}
-.work{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px}
-.wcard{background:rgba(255,255,255,.79);border:1px solid #e6e6dd;border-radius:14px;padding:10px 12px;font-size:13px;color:#242423}
-.wcard .av{vertical-align:-7px;margin-right:6px}
-.track{height:8px;background:#eeeeea;border-radius:99px;overflow:hidden;margin-top:7px}
-.fill{height:100%;background:#315bdb;border-radius:99px;transition:width .28s cubic-bezier(.22,1,.36,1)}
-.todo{display:flex;flex-direction:column;gap:8px}
-.trow{display:flex;gap:10px;align-items:center}
-.tmain{flex:1;display:flex;gap:10px;align-items:center;background:#fff;border:1px solid #e6e6dd;border-radius:12px;padding:10px 12px;font-size:14px;text-align:left;color:#242423;min-height:48px;flex-wrap:wrap}
-.tmain:hover{border-color:#315bdb}
-.pill{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;white-space:nowrap}
-.batch{position:sticky;bottom:10px;margin-top:12px;background:#242423;color:#fff;border-radius:14px;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;z-index:20}
-.batch select{background:#fff;color:#242423;border:1px solid #dcdcd2;border-radius:999px;padding:8px 10px;font-size:13px;min-height:38px}
-.batchGo{background:#fff;color:#242423;border:0;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:600;min-height:40px}
-.batchClear{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:999px;padding:9px 16px;font-size:14px;min-height:40px}
-.btn{border:1px solid var(--ds-line);background:#fff;border-radius:999px;padding:8px 16px;font-size:15px;color:#242423;font-weight:600;min-height:40px;display:inline-flex;gap:6px;align-items:center}
-.btn.pri{background:#315bdb;color:#fff;border-color:#315bdb}
-.person{display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--ds-line);color:#242423}
-.person input,.tm form input{color:#242423;border:1px solid var(--ds-line);border-radius:10px;padding:8px 10px;background:#fff;min-height:40px;min-width:0}
-.tm form{margin:12px 0}
-.veil{position:fixed;inset:0;background:rgba(36,36,35,.33);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);z-index:80}
-.panel{position:absolute;right:0;top:0;bottom:0;width:min(380px,94vw);background:#fff;border-radius:20px 0 0 20px;padding:18px;overflow:auto;color:#242423;box-shadow:-18px 0 50px rgba(36,36,35,.18)}
-.panel h3{margin:0 0 4px;font-size:17px;color:#242423}
-.panel .meta{font-size:13px;color:#5f5f58;margin:0 0 12px;line-height:1.6}
-.panel .close{float:right}
-.lbl{font-size:13px;font-weight:600;color:#5f5f58;margin:16px 0 7px}
-.mem{display:flex;gap:7px;flex-wrap:wrap}
-.mem button{border:1px solid #dcdcd2;background:#fff;border-radius:999px;padding:6px 12px 6px 7px;font-size:13px;min-height:38px;display:flex;gap:6px;align-items:center;color:#242423}
-.mem button.on{background:#edf2ff;border-color:#315bdb;color:#315bdb;font-weight:600}
-.sts{display:flex;gap:7px;flex-wrap:wrap}
-.stBtn{border:1px solid transparent;border-radius:999px;padding:7px 12px;font-size:13px;min-height:38px}
-.stBtn.on{outline:2px solid #242423;outline-offset:1px;font-weight:600}
-.retakeBox textarea{width:100%;font-size:14px;color:#242423;border:1px solid #dcdcd2;border-radius:12px;padding:9px 11px;background:#fff;resize:vertical}
-.cmt{background:#f7f7f2;border-radius:12px;padding:9px 11px;font-size:13px;margin-bottom:7px;color:#242423;line-height:1.6;overflow-wrap:anywhere}
-.panel input[type=text]{width:100%;font-size:14px;color:#242423;border:1px solid #dcdcd2;border-radius:12px;padding:9px 11px;background:#fff;min-height:42px;margin-top:8px}
-@media(max-width:640px){.tm{padding:12px}.person{grid-template-columns:1fr 1fr}.seg button{padding:7px 12px}}
-@media(prefers-reduced-motion:reduce){.tm *{transition:none!important;animation:none!important}}
+.tm { color: #242423; font-size: 15px; }
+.tm button:focus-visible, .tm input:focus-visible, .tm textarea:focus-visible {
+  outline: 2px solid #315bdb; outline-offset: 2px;
+}
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.head { margin-bottom: 12px; }
+.head strong { font-size: 17px; color: #242423; }
+.head small, .note, .perm { font-size: 13px; color: #5f5f58; }
+.grow { flex: 1; }
+.tmToast {
+  position: sticky; top: 8px; left: auto; bottom: auto; transform: none; pointer-events: auto;
+  z-index: 40; margin: 0 0 12px; padding: 10px 14px;
+  background: rgba(255,255,255,.92); backdrop-filter: blur(14px); color: #242423; border: 1px solid rgba(49,91,219,.28); box-shadow: 0 10px 30px rgba(36,36,35,.12); border-radius: 12px; font-size: 14px; font-weight: 600;
+}
+.btn {
+  min-height: 38px; padding: 7px 14px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(36,36,35,.16); background: #fff; color: #242423; font-size: 14px;
+  white-space: nowrap; transition: transform .18s cubic-bezier(.22,1,.36,1), background .18s;
+}
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.pri { background: #315bdb; border-color: #315bdb; color: #fff; font-weight: 700; }
+.btn.approve { background: #2e7d46; border-color: #2e7d46; color: #fff; font-weight: 700; }
+.btn.danger { background: #fff; border-color: rgba(192,69,62,.45); color: #c0453e; font-weight: 700; }
+.btn.dangerSolid { background: #c0453e; border-color: #c0453e; color: #fff; font-weight: 700; }
+.btn.sm { min-height: 38px; padding: 6px 12px; font-size: 14px; }
+.toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.seg {
+  display: flex; gap: 4px; padding: 4px; border-radius: 999px; max-width: 100%;
+  background: rgba(255,255,255,.72); backdrop-filter: blur(12px);
+  border: 1px solid rgba(36,36,35,.08);
+}
+.seg button {
+  border: none; background: transparent; border-radius: 999px; padding: 8px 16px;
+  font-size: 15px; color: #242423; cursor: pointer; min-height: 40px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.seg button.on { background: #315bdb; color: #fff; font-weight: 700; }
+.badge {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; font-size: 12px;
+  background: rgba(36,36,35,.12); color: #242423; display: inline-flex; align-items: center; justify-content: center;
+}
+.seg button.on .badge { background: rgba(255,255,255,.24); color: #fff; }
+.badge.hot { background: #c0453e; color: #fff; }
+.perm { margin: 0; flex: 1; min-width: 220px; }
+.empty {
+  margin: 0; padding: 28px 18px; text-align: center; font-size: 14px; color: #5f5f58;
+  border: 1px dashed rgba(36,36,35,.2); border-radius: 16px; background: rgba(255,255,255,.55);
+}
+.groupTitle { font-size: 15px; color: #242423; margin: 18px 0 10px; display: flex; gap: 8px; align-items: center; }
+.groupTitle span { font-size: 12px; color: #5f5f58; background: rgba(36,36,35,.08); border-radius: 999px; padding: 2px 8px; }
+.docList { display: grid; gap: 10px; }
+.docRow {
+  display: grid; grid-template-columns: minmax(230px, 1.4fr) minmax(300px, 1.3fr) minmax(170px, .8fr) 168px;
+  gap: 14px; align-items: center; padding: 12px 14px; border-radius: 16px;
+  background: rgba(255,255,255,.78); backdrop-filter: blur(14px);
+  border: 1px solid rgba(36,36,35,.08); box-shadow: 0 6px 24px rgba(36,36,35,.05);
+}
+.docRow.busy { opacity: .65; }
+.docMain {
+  color: #242423; font-size: 14px;
+  display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left;
+  border: none; background: transparent; cursor: pointer; padding: 0; min-height: 38px;
+}
+.thumb {
+  flex: 0 0 112px; width: 112px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden;
+  background: linear-gradient(135deg, #dfe7fb, #f3e9d8); display: flex; align-items: center; justify-content: center;
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.thumbFallback { font-size: 20px; font-weight: 700; color: #5f5f58; }
+.docText { display: grid; gap: 3px; min-width: 0; }
+.docText strong { font-size: 15px; color: #242423; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.docText small { font-size: 13px; color: #5f5f58; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peopleCell { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-width: 0; }
+.personWrap { position: relative; display: grid; gap: 4px; min-width: 0; }
+.cellLabel { font-size: 12px; color: #5f5f58; }
+.personBtn {
+  color: #242423; font-size: 14px;
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 42px; padding: 4px 8px 4px 4px;
+  border: 1px solid transparent; border-radius: 999px; background: transparent; cursor: pointer; text-align: left;
+}
+.personBtn:hover { background: rgba(49,91,219,.07); border-color: rgba(49,91,219,.18); }
+.avatar {
+  flex: 0 0 34px; width: 34px; height: 34px; border-radius: 50%; color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: 700; background: #315bdb;
+}
+.avatar.sm { flex-basis: 28px; width: 28px; height: 28px; font-size: 12px; }
+.avatar.empty { background: rgba(36,36,35,.08); color: #5f5f58; border: 1px dashed rgba(36,36,35,.28); }
+.personText { display: grid; min-width: 0; }
+.personText strong { font-size: 14px; color: #242423; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.personText small { font-size: 12px; color: #5f5f58; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 50;
+  width: min(280px, calc(100vw - 48px)); box-sizing: border-box; padding: 6px;
+  background: rgba(255,255,255,.96); backdrop-filter: blur(18px);
+  border: 1px solid rgba(36,36,35,.1); border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(36,36,35,.16); display: grid; gap: 2px;
+}
+.menu button {
+  color: #242423; font-size: 14px;
+  display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box;
+  min-height: 42px; padding: 6px 9px; border: none; border-radius: 10px;
+  background: transparent; cursor: pointer; text-align: left; white-space: normal;
+}
+.menu button:hover { background: rgba(49,91,219,.08); }
+.menuText { display: grid; min-width: 0; flex: 1; }
+.menuText strong { font-size: 14px; color: #242423; }
+.menuText small { font-size: 12px; color: #5f5f58; }
+.check { width: 17px; height: 17px; color: #315bdb; flex: 0 0 auto; }
+.menu .clear strong { color: #c0453e; }
+.menu .clear .check { color: #c0453e; }
+.statusCell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.pill { font-size: 13px; font-weight: 700; border-radius: 999px; padding: 4px 11px; white-space: nowrap; }
+.pill.todo { background: rgba(36,36,35,.08); color: #242423; }
+.pill.doing { background: rgba(49,91,219,.13); color: #315bdb; }
+.pill.review { background: rgba(176,106,30,.16); color: #8a5212; }
+.pill.retake { background: rgba(192,69,62,.13); color: #c0453e; }
+.pill.done { background: rgba(46,125,70,.14); color: #2e7d46; }
+.commentCount { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #5f5f58; }
+.cIcon { width: 15px; height: 15px; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.waitHint { font-size: 13px; color: #5f5f58; }
+.waitHint.self { color: #8a5212; font-weight: 700; }
+.dueCell { display: grid; gap: 4px; min-width: 0; }
+.dueCell .overdue :deep(button) { color: #c0453e; font-weight: 700; }
+.overdueText { font-size: 12px; color: #c0453e; font-weight: 700; }
+.retakeBox {
+  grid-column: 1 / -1; display: grid; gap: 8px; padding: 12px;
+  border-radius: 12px; background: rgba(192,69,62,.06); border: 1px solid rgba(192,69,62,.18);
+}
+.retakeBox label { font-size: 13px; font-weight: 700; color: #242423; }
+.retakeBox textarea {
+  box-sizing: border-box; width: 100%; padding: 10px 12px; border-radius: 10px; resize: vertical;
+  border: 1px solid rgba(36,36,35,.18); background: #fff; color: #242423; font-size: 14px;
+}
+.retakeActions { display: flex; justify-content: flex-end; gap: 8px; }
+.noticeList { display: grid; gap: 8px; }
+.notice {
+  color: #242423; font-size: 14px;
+  display: flex; align-items: center; gap: 11px; width: 100%; box-sizing: border-box;
+  padding: 12px 14px; border-radius: 14px; text-align: left; cursor: pointer; min-height: 48px;
+  background: rgba(255,255,255,.78); border: 1px solid rgba(36,36,35,.08);
+}
+.notice.seen { opacity: .72; }
+.dot { flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; background: rgba(36,36,35,.18); }
+.dot.hot { background: #c0453e; }
+.noticeMain { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.noticeMain strong { font-size: 14px; color: #242423; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noticeMain small { font-size: 13px; color: #5f5f58; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noticeTime { font-size: 12px; color: #5f5f58; white-space: nowrap; }
+.addRow input {
+  min-height: 40px; padding: 8px 12px; border-radius: 10px; font-size: 14px; color: #242423;
+  border: 1px solid rgba(36,36,35,.18); background: #fff;
+}
+.memberList { display: grid; gap: 8px; margin-top: 14px; }
+.memberRow {
+  display: flex; align-items: center; gap: 11px; padding: 10px 14px; border-radius: 14px;
+  background: rgba(255,255,255,.78); border: 1px solid rgba(36,36,35,.08);
+}
+.memberMain { display: grid; flex: 1; min-width: 0; }
+.memberMain strong { font-size: 15px; color: #242423; }
+.memberMain small, .memberMeta { font-size: 13px; color: #5f5f58; }
+@media (max-width: 1080px) {
+  .docRow { grid-template-columns: minmax(220px, 1.3fr) minmax(260px, 1.2fr); }
+}
+@media (max-width: 640px) {
+  .docRow { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .thumb { flex-basis: 88px; width: 88px; }
+  .peopleCell { grid-template-columns: 1fr 1fr; }
+  .perm { min-width: 0; flex-basis: 100%; }
+  .seg button { padding: 8px 12px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tm * { transition: none !important; }
+}
 </style>

@@ -84,7 +84,9 @@ export const useStudio = defineStore("studio", () => {
       JSON.stringify({ ...d, docs: [...added, ...docs] }),
     );
   }
-  // 立即保存并等待结果，供 ⌘S 与时间轴内重试使用；成功或失败都有明确反馈。
+  // 立即保存并等待结果，供 ⌘S 与胶囊重试使用。正式模式成功/失败只由顶栏
+  // SaveStatusPill 一处播报（2026-12-28 Julian），不再弹重复的已保存/保存失败 toast；
+  // demo 无服务器状态，保留 toast 作为本机保存反馈。
   async function saveNow() {
     if (demo) {
       try {
@@ -98,13 +100,7 @@ export const useStudio = defineStore("studio", () => {
       }
       return;
     }
-    try {
-      await flush(d);
-      notify("当前稿已保存");
-    } catch (e) {
-      notify("保存失败：" + (e as Error).message);
-      throw e;
-    }
+    await flush(d);
   }
   function log(title: string, path?: string) {
     d.logs.unshift(JSON.stringify({title, path, sent:Date.now()}));

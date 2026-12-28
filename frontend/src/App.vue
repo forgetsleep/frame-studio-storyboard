@@ -40,19 +40,21 @@ import {
   BookOpen,
 } from "lucide-vue-next";
 import { useStudio } from "./store";
-import { project, documentOf, statuses, blank, type Doc } from "./service";
+import { project, documentOf, statuses, statusTone, blank, type Doc } from "./service";
 import ScriptView from "./components/workspace/Script.vue";
 import TeamInbox from "./TeamInbox.vue";
 const unreadCount = ref(0);
 import Board from "./Board.vue";
 import { demo } from "./api/client";
-import { status, failed, schedule, pending } from "./api/workspace";
+import { pending } from "./api/workspace";
+import SaveStatusPill from "./components/ui/SaveStatusPill.vue";
 import { isStarred, toggleStar } from "./api/stars";
 import AccountPanel from "./AccountPanel.vue";
 import { user } from "./api/auth";
 import SpaceTools from "./SpaceTools.vue";
 import TeamManage from "./TeamManage.vue";
 import DatePicker from "./components/ui/DatePicker.vue";
+import DesignSelect from "./components/ui/DesignSelect.vue";
 import {
   active,
   team,
@@ -669,17 +671,6 @@ function archive(id: string) {
     </div>
   </Teleport>
   <div class="shell" :class="{ homeLayout }" @click="menu = false">
-    <div
-      v-if="demo || status"
-      class="sync-state"
-      :class="{ failed }"
-      role="status"
-    >
-      {{ demo ? "本地演示模式" : status }}
-      <button v-if="failed && !conflict" @click="schedule(d, true, false)">
-        重试
-      </button>
-    </div>
     <div v-if="outdated && !message" class="toast refresh-team" role="status">
       <span>{{
         pending ? "团队有更新，请先保留本地修改" : "团队项目或分工已更新"
@@ -825,93 +816,98 @@ function archive(id: string) {
       @open="open"
     />
     <main v-else class="space">
-      <section class="top">
-        <div class="row">
-          <button class="mobile" @click="drawer = true">导航</button>
-          <div v-if="homeLayout && !current" class="grow crumb">
-            <router-link to="/0">{{
-              team ? active?.name : "个人工作空间"
-            }}</router-link>
-            <ChevronRight />
-            <strong>{{
-              page
-                ? nav[page]
-                : query
-                  ? "搜索结果"
-                  : "首页"
-            }}</strong>
-          </div>
-          <div v-else class="grow crumb">
-            <router-link to="/0">{{
-              current
-                ? active?.name || "我的工作空间"
-                : hub
-                  ? (active?.name || "我的工作空间") +
-                    " / " +
+      <!-- 首页保存状态固定常驻（2026-12-28 Julian 纠正）：与编辑页顶栏同一 SaveStatusPill，
+           三态常显；顶栏行抽出滚动区固定，内容在 .homeScroll 内滚动，胶囊不随滚动消失。
+           打开文档时 main 不渲染，编辑/动态/脚本顶栏胶囊不变，同一屏只留一处。 -->
+      <header class="homeTopBar row">
+        <button class="mobile" @click="drawer = true">导航</button>
+        <div v-if="homeLayout && !current" class="grow crumb">
+          <router-link to="/0">{{
+            team ? active?.name : "个人工作空间"
+          }}</router-link>
+          <ChevronRight />
+          <strong>{{
+            page
+              ? nav[page]
+              : query
+                ? "搜索结果"
+                : "首页"
+          }}</strong>
+        </div>
+        <div v-else class="grow crumb">
+          <router-link to="/0">{{
+            current
+              ? active?.name || "我的工作空间"
+              : hub
+                ? (active?.name || "我的工作空间") +
+                  " / " +
 "首页"
-                  : nav[page]
-            }}</router-link
-            ><router-link
-              v-for="p in ancestors(current?.id)"
-              :to="'/project/' + p.id"
-              >　/　{{ p.name }}</router-link
-            >
-          </div>
-          <input
-            ref="searchField"
-            v-if="search"
-            @keydown.esc="toggleSearch"
-            class="search"
-            placeholder="搜索项目和文档"
-            v-model="query"
-          />
-          <button v-if="!page" title="搜索" class="soft" @click="toggleSearch">
-            <Search /><template v-if="homeLayout && !search"
-              ><span>搜索项目</span><kbd>⌘ K</kbd></template
-            >
-          </button>
+                : nav[page]
+          }}</router-link
+          ><router-link
+            v-for="p in ancestors(current?.id)"
+            :to="'/project/' + p.id"
+            >　/　{{ p.name }}</router-link
+          >
+        </div>
+        <SaveStatusPill />
+        <input
+          ref="searchField"
+          v-if="search"
+          @keydown.esc="toggleSearch"
+          class="search"
+          placeholder="搜索项目和文档"
+          v-model="query"
+        />
+        <button v-if="!page" title="搜索" class="soft" @click="toggleSearch">
+          <Search /><template v-if="homeLayout && !search"
+            ><span>搜索项目</span><kbd>⌘ K</kbd></template
+          >
+        </button>
+        <button
+          v-if="current && rights(current).edit && !current.archived && !demo"
+          class="soft"
+          :aria-expanded="projectAssistant"
+          @click="projectAssistant = !projectAssistant"
+        >
+          {{ projectAssistant ? "收起助手" : "绘镜助手" }}
+        </button>
+        <StoryStarter
+          :key="current?.id"
+          v-if="demo && current && rights(current).edit && !current.archived"
+          :project-id="current.id"
+        />
+        <Transfer v-if="!page && !homeLayout" :parent="current?.id" />
+        <div
+          v-if="
+            !page &&
+            (!current ||
+              (rights(current).edit &&
+                !ancestors(current.id).some((p) => p.archived)))
+          "
+          class="relative"
+        >
           <button
-            v-if="current && rights(current).edit && !current.archived && !demo"
-            class="soft"
-            :aria-expanded="projectAssistant"
-            @click="projectAssistant = !projectAssistant"
+            class="black"
+            @click.stop="current ? (menu = !menu) : start('项目')"
           >
-            {{ projectAssistant ? "收起助手" : "绘镜助手" }}
+            <Plus /> {{ current ? "新建" : "新建项目" }}
           </button>
-          <StoryStarter
-            :key="current?.id"
-            v-if="demo && current && rights(current).edit && !current.archived"
-            :project-id="current.id"
-          />
-          <Transfer v-if="!page && !homeLayout" :parent="current?.id" />
-          <div
-            v-if="
-              !page &&
-              (!current ||
-                (rights(current).edit &&
-                  !ancestors(current.id).some((p) => p.archived)))
-            "
-            class="relative"
-          >
-            <button
-              class="black"
-              @click.stop="current ? (menu = !menu) : start('项目')"
-            >
-              <Plus /> {{ current ? "新建" : "新建项目" }}
+          <div v-if="menu" class="popup hp-newMenu">
+            <button v-for="(t, i) in ['分镜', '脚本', '项目']" @click="start(t, t === '项目' ? current?.id : '')">
+              <component :is="[PanelsTopLeft, FileText, Folder][i]" />
+              <div>
+                {{ t === "项目" ? "子项目" : t
+                }}<small>{{
+                  ["镜头、画面和时长", "文字或双栏视听稿", "子项目，嵌套整理"][i]
+                }}</small>
+              </div>
             </button>
-            <div v-if="menu" class="popup hp-newMenu">
-              <button v-for="(t, i) in ['分镜', '脚本', '项目']" @click="start(t, t === '项目' ? current?.id : '')">
-                <component :is="[PanelsTopLeft, FileText, Folder][i]" />
-                <div>
-                  {{ t === "项目" ? "子项目" : t
-                  }}<small>{{
-                    ["镜头、画面和时长", "文字或双栏视听稿", "子项目，嵌套整理"][i]
-                  }}</small>
-                </div>
-              </button>
-            </div>
           </div>
         </div>
+      </header>
+      <div class="homeScroll">
+      <section class="top">
         <template v-if="!page && !hub">
           <TeamStart v-if="!current && teamPreview" />
           <PersonalStart v-else-if="!current && integratedDemo && !team" />
@@ -1085,15 +1081,9 @@ function archive(id: string) {
                 }}</span>
               </button>
             </div>
-            <label class="relative soft sort" title="排序"
-              ><ArrowUpDown /><select aria-label="排序" v-model="d.sort">
-                <option
-                  v-for="(o, i) in ['最近更新', '最早更新', '标题']"
-                  :value="i"
-                >
-                  {{ o }}
-                </option>
-              </select></label
+            <span class="relative soft sort" title="排序"
+              ><ArrowUpDown /><DesignSelect label="排序" align="right" :model-value="d.sort" @change="d.sort = Number($event)"
+                :options="['最近更新', '最早更新', '标题'].map((o, i) => ({ value: i, label: o }))" /></span
             >
           </div>
         </template>
@@ -1120,14 +1110,11 @@ function archive(id: string) {
           <div v-if="!current || projects.length" class="row muted">
             <ChevronDown /><Folder />{{
               page ? "已归档" : current ? "子项目" : "项目"
-            }}　{{ activeProjects.length }} <span class="grow" /><select
+            }}　{{ activeProjects.length }} <span class="grow" /><DesignSelect
               v-if="projects.length > 1"
-              aria-label="项目排序"
-              v-model="folderOrder"
-            >
-              <option>最近更新</option>
-              <option>名称</option>
-            </select>
+              label="项目排序" align="right" v-model="folderOrder"
+              :options="[{ value: '最近更新', label: '最近更新' }, { value: '名称', label: '名称' }]"
+            />
           </div>
           <div v-if="!current || projects.length" class="folders">
             <article
@@ -1234,24 +1221,17 @@ function archive(id: string) {
                 ><small class="time"><Clock3 />{{ ago(a.time) }}更新</small
                 ><small v-if="collaborative" class="comments"
                   ><MessageCircle />{{ count(a) }} 条评论</small
-                ><select
-                  @click.stop
-                  :aria-label="a.name + ' 状态'"
-                  v-model="a.status"
+                ><DesignSelect
+                  pill align="right"
+                  :label="a.name + ' 状态'"
+                  :model-value="a.status"
                   :disabled="
                     !rights(projectOf(a.parent)).edit &&
                     !rights(projectOf(a.parent)).approve
                   "
-                  @change="store.touch(a, '更新状态')"
-                  :class="'c' + statuses.indexOf(a.status)"
-                >
-                  <option
-                    v-for="v in availableStatuses(a.status)"
-                    :disabled="!maySetStatus(projectOf(a.parent), v)"
-                  >
-                    {{ v }}
-                  </option>
-                </select>
+                  :options="availableStatuses(a.status).map((v) => ({ value: v, label: v, dot: statusTone[v]?.dot, toneBg: statusTone[v]?.bg, toneColor: statusTone[v]?.color, disabled: !maySetStatus(projectOf(a.parent), v) }))"
+                  @change="a.status = String($event); store.touch(a, '更新状态')"
+                />
               </article>
             </section>
           </div></template
@@ -1277,6 +1257,7 @@ function archive(id: string) {
           <small v-if="page === 2 && !d.logs.length">暂无动态</small></template
         >
       </section>
+      </div>
       <div v-if="boardGhost" class="boardGhost" :style="{ left: boardGhost.x + 'px', top: boardGhost.y + 'px', width: boardGhost.w + 'px' }">{{ boardGhost.name }}</div>
     </main>
     <div
@@ -1317,21 +1298,12 @@ function archive(id: string) {
         <template v-if="modal === '项目' && active">
           <label>所属工作空间<input readonly :value="active.name" /></label>
           <label v-if="team"
-            >项目负责人<select required v-model="leader">
-              <option
-                v-for="m in roster.filter((m) => manager || m.id === user?.id)"
-                :value="m.id"
-              >
-                {{ m.displayName }}
-              </option>
-            </select></label
+            >项目负责人<DesignSelect label="项目负责人" v-model="leader" placeholder="选择负责人"
+              :options="roster.filter((m) => manager || m.id === user?.id).map((m) => ({ value: m.id, label: m.displayName }))" /></label
           >
           <label v-if="manager && roster.length > 1"
-            >可编辑成员 · 可多选<select multiple v-model="participants">
-              <option v-for="m in roster" :value="m.id">
-                {{ m.displayName }}
-              </option>
-            </select></label
+            >可编辑成员 · 可多选<DesignSelect multiple label="可编辑成员" v-model="participants" placeholder="未选择成员"
+              :options="roster.map((m) => ({ value: m.id, label: m.displayName }))" /></label
           >
           <div class="methods9">
             <button
@@ -1358,13 +1330,8 @@ function archive(id: string) {
           </label>
         </template>
         <label v-if="modal.endsWith('项目')">位置
-          <select v-model="parent" aria-label="项目位置">
-            <option value="">{{ active?.name || "工作空间" }}（顶层）</option>
-            <option v-for="p in tree()" :key="p.id" :value="p.id"
-              :disabled="modal === '编辑项目' && ancestors(p.id).some((a) => a.id === current?.id)">
-              {{ "　".repeat(p.level) }}📁 {{ p.name }}
-            </option>
-          </select>
+          <DesignSelect v-model="parent" label="项目位置"
+            :options="[{ value: '', label: (active?.name || '工作空间') + '（顶层）' }, ...tree().map((p) => ({ value: p.id, label: '　'.repeat(p.level) + p.name, disabled: modal === '编辑项目' && ancestors(p.id).some((a) => a.id === current?.id) }))]" />
           <small>选已有项目即建为它的子项目；子项目后端 parent 字段真实保存。</small>
         </label>
         <!-- 10.2：平台/时长/截止/封面收进「更多设置」，新建项目默认只需填名称；时长留空按 30 秒 -->
@@ -1373,12 +1340,8 @@ function archive(id: string) {
             <summary>更多设置（可选）</summary>
             <div class="fields9">
               <label
-                >发布平台<select v-model="projectMeta.platform">
-                  <option value="">未指定</option>
-                  <option v-for="x in ['抖音', '小红书', '哔哩哔哩', '视频号']">
-                    {{ x }}
-                  </option>
-                </select></label
+                >发布平台<DesignSelect label="发布平台" v-model="projectMeta.platform" placeholder="未指定"
+                  :options="[{ value: '', label: '未指定' }, ...['抖音', '小红书', '哔哩哔哩', '视频号'].map((x) => ({ value: x, label: x }))]" /></label
               >
               <label
                 >目标时长（秒）<input
@@ -1412,28 +1375,8 @@ function archive(id: string) {
           </details>
         </template>
         <label v-if="!modal.endsWith('项目')"
-          >所在位置<select v-model="parent">
-            <option v-if="modal.endsWith('项目')" value="">工作空间</option>
-            <option
-              v-for="p in d.projects.filter(
-                (p) =>
-                  (rights(p).edit ||
-                    (modal === '编辑项目' && current?.parent === p.id)) &&
-                  !ancestors(p.id).some(
-                    (q) =>
-                      q.archived ||
-                      (modal === '编辑项目' && q.id === current?.id),
-                  ),
-              )"
-              :value="p.id"
-            >
-              {{
-                ancestors(p.id)
-                  .map((a) => a.name)
-                  .join(" / ")
-              }}
-            </option>
-          </select></label
+          >所在位置<DesignSelect label="所在位置" v-model="parent"
+            :options="d.projects.filter((p) => (rights(p).edit || (modal === '编辑项目' && current?.parent === p.id)) && !ancestors(p.id).some((q) => q.archived || (modal === '编辑项目' && q.id === current?.id))).map((p) => ({ value: p.id, label: ancestors(p.id).map((a) => a.name).join(' / ') }))" /></label
         >
         <div class="row">
           <button
@@ -1545,6 +1488,9 @@ function archive(id: string) {
 .dialog small{font-size:13px;color:#5f5f58}
 .dialog button{font-size:15px;color:#242423}
 .dialog button.black{color:#fff}
+.dialog .design-select{display:flex;width:100%}
+.dialog .design-select-button{flex:1;justify-content:space-between;min-height:44px;font-size:15px;color:#242423;background:#fff}
+.dialog .design-select-menu{width:100%}
 .dialog .methods9 button{font-size:14px;color:#242423}
 .dialog .back9{font-size:14px;color:#5f5f58}
 @media(prefers-reduced-motion:reduce){.hp-shareMenu,.hp-newMenu{transition:none}}
@@ -1579,4 +1525,23 @@ function archive(id: string) {
 .boardGhost{position:fixed;z-index:60;pointer-events:none;user-select:none;-webkit-user-select:none;background:#fff;border:1px solid #315bdb;border-radius:12px;padding:12px 14px;font-size:14px;font-weight:600;color:#242423;box-shadow:0 16px 36px rgba(36,36,35,.22);transform:rotate(1.5deg)}
 .boardNotice{background:#fbe3e0;color:#8c2b21;border-radius:11px;padding:10px 14px;font-size:14px}
 @media(prefers-reduced-motion:reduce){.boardGhost{transform:none}}
+
+/* 2026-12-28 首页保存胶囊固定常驻（Julian 纠正只异常出现/不固定）：顶栏行抽出滚动区，
+   与编辑页顶栏同一 SaveStatusPill 三态常显，内容在 .homeScroll 滚动、胶囊不消失。
+   Google 六技能：gemini-frontend-design 顶栏层级与编辑页对齐/DESIGN.md 字号颜色写死
+   15px 按钮·12px 胶囊（组件内）/Atmospheric Glass 半透明白玻璃顶栏 blur(14px)/
+   modern-web-guidance flex 固定头+独立滚动区（不用 fixed 浮层遮挡）/a11y 焦点与
+   aria-live 沿用组件、按钮色写死防黑块/Responsive 1366 顶栏 80px·390 顶栏 66px
+   胶囊 max-width 钳制省略号不溢出。 */
+.homeLayout .space{display:flex;flex-direction:column;overflow:hidden}
+.homeLayout .homeTopBar{flex:none;min-height:80px;padding:0 32px;gap:16px;position:relative;z-index:30;background:rgba(250,250,247,.66);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);border-bottom:1px solid rgba(228,228,223,.72)}
+.homeLayout .homeScroll{flex:1;min-height:0;overflow:auto}
+.homeLayout .homeTopBar .crumb{min-width:0}
+.homeLayout .homeTopBar .savePill{max-width:min(340px,38vw)}
+.homeLayout .homeTopBar .soft,.homeLayout .homeTopBar .black{height:40px;border-radius:12px;font-size:15px;flex:none}
+.homeLayout .homeTopBar .soft{color:#242423;background:rgba(255,255,255,.85);border:1px solid #e6e4d9}
+.homeLayout .homeTopBar .soft[title="搜索"]{color:#656971;background:transparent;border:none;gap:10px}
+.homeLayout .homeTopBar .black{color:#fff;background:#242423}
+.homeLayout .homeTopBar kbd{font:inherit;font-size:12px;border:1px solid #deded9;padding:1px 6px;border-radius:6px}
+@media(max-width:760px){.homeLayout .homeTopBar{min-height:66px;padding:0 16px;gap:8px}.homeLayout .homeTopBar .savePill{max-width:36vw}.homeLayout .homeTopBar .black{font-size:13px;padding:9px}.homeLayout .homeTopBar .soft[title="搜索"] :is(span,kbd){display:none}.homeLayout .homeTopBar:has(.search) .crumb{display:none}}
 </style>

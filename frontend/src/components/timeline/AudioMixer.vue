@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { watch, ref, onUnmounted, computed } from "vue";
-import { Music, Mic, Trash2 } from "lucide-vue-next";
+import { Music, Trash2 } from "lucide-vue-next";
 import { useStudio } from "../../store";
 import { type Doc, type Track, id } from "../../service";
-import { team } from "../../api/spaces";
+
 import { playbackTracks } from "../../services/narration";
 import { content } from "../../api/assets";
 import { read, notify } from "../../storage/media";
@@ -244,8 +244,8 @@ defineExpose({ add });
 <template>
   <section class="mixer">
     <div class="row" v-if="!locked">
-      <label v-for="kind in (team ? ['背景音乐','配音'] : ['背景音乐'])" class="upload row soft"
-        ><Mic v-if="kind === '配音'" /><Music v-else />{{ kind
+      <label v-for="kind in ['背景音乐']" class="upload row soft"
+        ><Music />{{ kind
         }}<input
           type="file"
           :disabled="busy"
