@@ -322,7 +322,11 @@ const timelineSrc = readFileSync(new URL("../src/components/timeline/Timeline.vu
 assert.equal((board.match(/<SaveStatusPill/g) || []).length, 2, "Board 网格顶栏+聚焦顶栏共用胶囊");
 assert.ok(board.includes('<SaveStatusPill v-if="!mode" />'), "聚焦打开时网格顶栏胶囊不重复渲染");
 assert.equal((scriptSrc.match(/<SaveStatusPill \/>/g) || []).length, 1, "脚本顶栏胶囊一处");
-assert.ok(app.includes("<SaveStatusPill alert-only />") && app.includes('v-if="!doc"'), "首页侧栏同一胶囊且打开文档不重复");
+// 首页固定常驻（home-save-pill-fixed 断言，Mac 检查文件曾滞后于 App 一并修正）：
+assert.equal((app.match(/<SaveStatusPill \/>/g) || []).length, 1, "首页顶栏同一胶囊只一处");
+assert.ok(app.includes('<header class="homeTopBar row">') && app.includes('<div class="homeScroll">'), "首页顶栏固定位+独立滚动区");
+assert.ok(app.indexOf('<header class="homeTopBar row">') < app.indexOf("<SaveStatusPill />") && app.indexOf("<SaveStatusPill />") < app.indexOf('<div class="homeScroll">'), "胶囊在固定顶栏内、滚动区外");
+assert.ok(!/alertOnly|alert-only|sideSavePill/.test(app + pill + styleSrc), "首页不得只异常出现（无隐藏开关/侧栏旧挂载）");
 assert.ok(!timelineSrc.includes("<SaveStatusPill") && !timelineSrc.includes("saveLabel"), "时间轴播放条不得重复保存文案");
 assert.ok(!board.includes("saveLabel"), "右侧镜头信息不得重复保存文案");
 // 旧散落样式/类名清零
@@ -353,3 +357,121 @@ const storeSrc = readFileSync(new URL("../src/store.ts", import.meta.url), "utf8
 assert.equal((storeSrc.match(/notify\("当前稿已保存"\)/g) || []).length, 1, "当前稿已保存 toast 只留 demo，正式模式只看顶栏胶囊");
 assert.ok(!storeSrc.includes('notify("保存失败：'), "保存失败 toast 不与红胶囊重复");
 console.log("dynamic preview save checks PASS");
+
+// 第三批自定义表单（2026-12-28 原型验收）：景别/运镜可选可写、我的选项用户级真实接口、
+// 菜单两组带标记我的可改删预置不可改删、自定义单选字段挂 Fields、说明进 prompt 与助手、
+// 镜头卡/脚本面板显示一致。禁止 localStorage 伪装我的选项。
+const combo = readFileSync(new URL("../src/components/ui/ComboField.vue", import.meta.url), "utf8");
+const fieldOptions = readFileSync(new URL("../src/api/fieldOptions.ts", import.meta.url), "utf8");
+const fieldsPanel = readFileSync(new URL("../src/components/Fields.vue", import.meta.url), "utf8");
+const generate = readFileSync(new URL("../src/components/editor/Generate.vue", import.meta.url), "utf8");
+const boardChat = readFileSync(new URL("../src/components/ai/BoardChat.vue", import.meta.url), "utf8");
+const service = readFileSync(new URL("../src/service.ts", import.meta.url), "utf8");
+assert.ok(fieldOptions.includes('"/frame/field-options"'), "我的选项走真实接口");
+assert.ok(!/localStorage\.(getItem|setItem)/.test(fieldOptions), "我的选项禁止 localStorage 伪装");
+assert.ok(combo.includes("我的选项 · 跨项目复用") && combo.includes("系统预置"), "菜单分我的选项/系统预置两组");
+assert.ok(combo.includes("mineTag") && combo.includes(">预置<"), "两组带标记");
+assert.ok(combo.includes("存为我的选项") && combo.includes("只用这一次"), "自写可存我的选项带说明");
+assert.ok(combo.includes("确认删除") && combo.includes("已填镜头保留原值"), "我的可删且已填保留原值");
+assert.ok(!/deleteMyOption\(p|updateMyOption\(p/.test(combo), "预置不可改删");
+assert.match(combo, /\.optName \{[^}]*font-size: 14px; color: #242423/, "选项字号颜色写死");
+assert.match(combo, /\.mineTag \{ background: #fff2db; color: #925715/, "我的标记暖黄写死");
+assert.ok(service.includes("fieldPresets") && service.includes("customFields") && service.includes("customValues"), "预置与自定义字段模型");
+assert.ok(fieldsPanel.includes("新建自定义字段（单选）") && fieldsPanel.includes("addCustomField"), "Fields 扩展新建自定义单选字段");
+assert.ok(board.includes("<ComboField") && board.includes("customFields"), "脚本面板可选可写+自定义字段");
+assert.ok(grid.includes("<ComboField") && grid.includes("fieldChips") && grid.includes("mineChip"), "镜头卡可选可写+chips 一致显示");
+assert.ok(generate.includes('describeFieldValue("size"') && generate.includes('describeFieldValue("camera"'), "说明进生成 prompt");
+assert.ok(boardChat.includes("shotFieldContext"), "说明进绘镜助手上下文");
+assert.ok(fieldOptions.includes("shotFieldContext") && fieldOptions.includes("description"), "上下文拼装含选项说明");
+console.log("custom fields checks PASS");
+
+// 19) Agent 引擎接 BoardChat 抽屉（2026-12-28 第二批）：连接明示/回退不静默换
+// 计费方、讨论只读、待确认拦截、提案确认前不写入、before 复检、停止/重试、
+// 会话按 doc 持久化、分镜表预览勾选确认。核心逻辑断言见 tests/agent-core.mjs。
+// boardChat 已由 Mac 版第三批段声明，此处复用不重声明。
+assert.ok(boardChat.trimEnd().endsWith("</style>"), "BoardChat.vue 有 CSS 在 </style> 之后");
+for (const [name, re] of [
+  ["连接 restoreConnection", /restoreConnection\(\)/],
+  ["头部当前模型", /connection\.value\.model/],
+  ["共享额度明示", /共享连接·消耗服务端额度/],
+  ["无连接明示未启用", /未启用 Agent · 使用账号 AI 设置对话/],
+  ["无连接回退原路径", /"\/frame\/assistant\/tools"/],
+  ["确认连接前不发送", /connection\.value === undefined/],
+  ["Agent runAgent", /runAgent\(\{/],
+  ["流式 text-delta 累加", /event\.type === "text-delta"[\s\S]*?liveText\.value \+= event\.delta/],
+  ["讨论模式只读工具", /discuss\s*\n?\s*\? readOnlyTools\(guarded\)/],
+  ["discussionOnly 判定", /discussionOnly\(prompt\)/],
+  ["taskPlan ctx 带 update_task_plan", /taskPlan: \{/],
+  ["待确认拦截 guard", /guardPendingTaskPlan\(rawTools, \(\) => c\.pendingTasks\?\.length \|\| 0\)/],
+  ["待确认确认按钮", /@click="confirmPendingTasks"/],
+  ["待确认拒绝按钮", /@click="rejectPendingTasks"/],
+  ["草稿 staged 保护", /decideDraftUpdate\(c\.draft, withMeta/],
+  ["staged 进 proposed", /c\.proposed = withMeta/],
+  ["documentEdits 暂存不写文档", /c\.documentEdits = \{ \.\.\.c\.documentEdits, \[documentId\]: edit \}/],
+  ["proposed 对照采用", /@click="adoptProposed"/],
+  ["proposed 放弃", /@click="discardProposed"/],
+  ["草稿逐镜预览", /chat\.draft\.rows[\s\S]*?row\.seconds[\s\S]*?row\.size/],
+  ["脚本正文预览", /chat\.draft\.body/],
+  ["脚本确认新建分镜关联", /created\.sourceScriptId = doc\.id/],
+  ["替换前 archive 版本", /await archive\(target, "助手提案应用前"/],
+  ["before 复检", /fingerprint\(target\) !== before/],
+  ["已完成拒绝", /target\.status === "已完成"/],
+  ["归档拒绝", /archivedProject\(target\.parent\)/],
+  ["locked 传参守卫", /if \(props\.locked\) return/],
+  ["touch 触发保存", /store\.touch\(target, event\)/],
+  ["不宣称保存完成", /同步结果看顶栏保存状态/],
+  ["停止 AbortController", /const ctrl = new AbortController\(\)/],
+  ["停止按钮", /class="stopBtn" @click="stop"/],
+  ["卸载 abort", /onUnmounted\(\(\) => \{\s*alive = false;\s*controller\?\.abort\(\)/],
+  ["重试按消息 id 查找", /find\(\(m\) => m\.id === retryId\)/],
+  ["会话 chat id 用 doc.id", /c\.id = props\.doc\.id/],
+  ["会话持久化 saveChatsNow", /saveChatsNow\(\)/],
+  ["projects/documents 来自 store", /store\.d\.projects\.map/],
+  ["documents 来自 store", /store\.d\.docs\.map/],
+  ["scope 当前项目可写", /p\.id === props\.doc\.parent \? "write" : "read"/],
+  ["镜头带 id", /id: s\.id, title: s\.title/],
+  ["分镜表预览工具", /makeTableTool\(c, conn, prompt\)/],
+  ["pendingTable 存预览", /c\.pendingTable = pending/],
+  ["pendingTable 逐格勾选组件", /<TableProposal/],
+  ["pendingTable 确认 applyPlan", /applyPlan\(plan, projectOf\(board\.parent\)\)/],
+  ["pendingTable planFromPending 复检", /planFromPending\(pending, store\.d\.docs, store\.d\.projects\)/],
+  ["提案卡浅色玻璃", /\.proposalCard \{[^}]*background: rgba\(255, 255, 255, 0\.72\)[^}]*backdrop-filter: blur\(20px\)/],
+]) assert.match(boardChat, re, "BoardChat Agent 接入缺失: " + name);
+// 提案确认前不写入：applyDraft/stageDocument 只写 chat 草稿/暂存，不碰 store 文档；
+// 文档写入只出现在确认函数（confirmDraft/applyEdit/applyTable）里。
+const applyDraftBlock = boardChat.slice(boardChat.indexOf("applyDraft: (next)"), boardChat.indexOf("stageDocument:"));
+assert.ok(!/store\.d\.docs|store\.touch|Object\.assign/.test(applyDraftBlock), "applyDraft 确认前不得写项目文档");
+const stageBlock = boardChat.slice(boardChat.indexOf("stageDocument:"), boardChat.indexOf("taskPlan:"));
+assert.ok(!/store\.touch|Object\.assign|docs\.unshift/.test(stageBlock), "stageDocument 只暂存方案，不得写项目文档");
+assert.ok(!boardChat.includes("splice"), "重试不得用 splice 假设消息位置");
+assert.ok(!boardChat.includes("web_search") && !boardChat.includes("loadActiveConnection"), "不提供 web_search、不使用旧连接入口");
+assert.ok(!/buildAgentSystemPrompt\(\{[^}]*webSearch/.test(boardChat), "buildAgentSystemPrompt 不传 webSearch");
+assert.deepEqual(
+  [...new Set([...boardChat.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1])))].sort((a, b) => a - b),
+  [13, 15, 17],
+  "BoardChat 字号只允许写死 13/15/17",
+);
+assert.ok(!/background:\s*(#000|#242423|#161617|black)/.test(boardChat), "BoardChat 无黑块");
+assert.match(board, /<BoardChat[^>]*:locked="locked \|\| !!previewDoc"\/>/, "Board 应传 locked 给 BoardChat");
+assert.ok(boardChat.includes('import { loadFieldOptions, shotFieldContext } from "../../api/fieldOptions"'), "BoardChat 接 fieldOptions（第三批）");
+assert.ok(boardChat.includes("await loadFieldOptions();"), "发送前加载我的选项");
+assert.ok(boardChat.includes("fields: shotFieldContext(d, s)"), "agent 工具 documents 上下文带 fields 说明");
+assert.ok(boardChat.includes("fields: shotFieldContext(props.doc, s)"), "无连接回退上下文带 fields 说明");
+console.log("boardchat agent drawer checks PASS");
+
+// 20) 后台分批任务（2026-12-28）：TaskHub 只挂 App 根一处、逐格预览确认才写入、
+// 收集时 before 复检不覆盖待确认预览；后端落库/暂停继续取消/权限复核见 TableTaskTest。
+const appVue = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
+assert.equal((appVue.match(/<TaskHub/g) || []).length, 1, "TaskHub 只挂 App 根一处");
+const tableProposal = readFileSync(new URL("../src/agent/TableProposal.vue", import.meta.url), "utf8");
+assert.ok(tableProposal.includes('v-model="entry.checked"'), "逐格勾选在 TableProposal");
+assert.ok(boardChat.includes("tableSignature"), "收集时 before 指纹复检");
+console.log("table task checks PASS");
+// 21) ScriptSync 联动（2026-12-28 Julian 验收启用）：逻辑接入、UI 只留脚本页一入口且已启用、
+// 版本恢复清 syncState/sourceScriptId 防残留。
+const scriptVue = readFileSync(new URL("../src/components/workspace/Script.vue", import.meta.url), "utf8");
+assert.ok(scriptVue.includes("SCRIPT_SYNC_UI_ENABLED = true"), "ScriptSync UI 已启用");
+assert.equal((scriptVue.match(/<ScriptSync/g) || []).length, 1, "ScriptSync 只留脚本页一入口");
+const scriptSyncLogic = readFileSync(new URL("../src/services/scriptSync.ts", import.meta.url), "utf8");
+assert.ok(scriptSyncLogic.includes("assignRestoredDoc"), "恢复清字段逻辑在位");
+console.log("script sync checks PASS");

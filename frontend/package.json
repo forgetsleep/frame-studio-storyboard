@@ -5,7 +5,7 @@
     "preview": "vite preview",
     "dev": "vite",
     "test": "npm run test:unit && VITE_DATA_MODE=demo vite build --outDir dist-demo && node test.mjs",
-    "test:unit": "node tests/unit.mjs && node ../scripts/contracts.mjs"
+    "test:unit": "node tests/unit.mjs && node tests/agent-core.mjs && node tests/script-sync.mjs && node tests/home-menu-check.mjs && node ../scripts/contracts.mjs"
   },
   "dependencies": {
     "fflate": "file:fflate.tgz",

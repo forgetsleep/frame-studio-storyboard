@@ -85,6 +85,7 @@ const myAvatar = computed(
   () => roster.value.find((m) => m.id === user.value?.id)?.avatar,
 );
 import ModelCenter from "./components/ai/ModelCenter.vue";
+import TaskHub from "./agent/TaskHub.vue";
 const modelCenter = ref(false);
 const accountOpen = ref(false);
 const store = useStudio(),
@@ -1411,6 +1412,7 @@ function archive(id: string) {
       </div>
     </div>
   </div>
+  <TaskHub />
 </template>
 
 <style>

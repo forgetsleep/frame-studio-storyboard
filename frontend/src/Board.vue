@@ -9,6 +9,7 @@ import { src, notify, read, download } from "./storage/media";
 import BoardChat from "./components/ai/BoardChat.vue";
 import DesignSelect from "./components/ui/DesignSelect.vue";
 import SaveStatusPill from "./components/ui/SaveStatusPill.vue";
+import ComboField from "./components/ui/ComboField.vue";
 import { computed, ref, onUnmounted, watch, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -452,6 +453,7 @@ const draft = ref<Shot[]>([]),
 watch(panel, (v) => {
   if (v === 2) {
     draft.value = JSON.parse(JSON.stringify(a.shots));
+    for (const row of draft.value) row.customValues ||= {};
     addedFields.value = {};
     selection.value = false;
     chosen.value = [];
@@ -467,6 +469,8 @@ const scriptDirty = computed(() => {
     const orig = a.shots[i];
     if (!orig) return;
     for (const k of a.order) if (String(row[k] ?? "") !== String(orig[k] ?? "")) n++;
+    for (const f of a.customFields || [])
+      if (String(row.customValues?.[f.id] ?? "") !== String(orig.customValues?.[f.id] ?? "")) n++;
   });
   return n;
 });
@@ -495,6 +499,7 @@ function apply() {
         a.shots[i].sec = Math.max(0.1, Math.min(3600, Number(s.sec) || 1));
       else a.shots[i][k] = s[k];
     }
+    a.shots[i].customValues = { ...(s.customValues || {}) };
   });
   store.touch(a, "保存分镜脚本");
   panel.value = -1;
@@ -796,7 +801,7 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         ><button class="tabClose" title="关闭侧栏" aria-label="关闭侧栏" @click="panel = -1"><X /></button>
       </div>
       <h3 v-if="panel !== 0">{{ tabs[panel] }}</h3>
-      <BoardChat v-if="panel===0" :key="a.id" :doc="a" :chosen="chosen"/>
+      <BoardChat v-if="panel===0" :key="a.id" :doc="a" :chosen="chosen" :locked="locked || !!previewDoc"/>
       <template v-if="panel === 2">
         <section class="scriptPaperWrap" aria-label="分镜脚本">
           <div class="scriptPaper">
@@ -834,15 +839,25 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                   </label>
                   <span
                     v-else-if="chipFields.has(k) && fieldShown(i, k)"
-                    class="scriptChip"
-                    :class="'scriptChip-' + k"
+                    class="scriptChipWrap"
                   >
-                    <input
-                      :data-script-field="i + ':' + k"
-                      :aria-label="'镜头 ' + (i + 1) + ' ' + fields[k]"
+                    <ComboField
+                      v-if="k === 'size' || k === 'camera'"
+                      variant="chip"
+                      :field-key="k"
+                      :label="'镜头 ' + (i + 1) + ' ' + fields[k]"
                       :placeholder="fields[k]"
-                      v-model="row[k]"
+                      :model-value="String(row[k] ?? '')"
+                      @update:model-value="row[k] = $event"
                     />
+                    <span v-else class="scriptChip" :class="'scriptChip-' + k">
+                      <input
+                        :data-script-field="i + ':' + k"
+                        :aria-label="'镜头 ' + (i + 1) + ' ' + fields[k]"
+                        :placeholder="fields[k]"
+                        v-model="row[k]"
+                      />
+                    </span>
                     <span
                       v-if="a.shots[i] && String(row[k] ?? '') !== String(a.shots[i][k] ?? '')"
                       class="scriptDirtyDot"
@@ -858,6 +873,21 @@ onUnmounted(() => window.removeEventListener("keydown", key));
                 >
                   ＋ {{ fields[k] }}
                 </button>
+                <span v-for="f in a.customFields || []" :key="'custom-' + f.id" class="scriptChipWrap">
+                  <span class="scriptCustomName">{{ f.name }}</span>
+                  <ComboField
+                    variant="chip"
+                    :field-key="'custom:' + f.name"
+                    :label="'镜头 ' + (i + 1) + ' ' + f.name"
+                    :placeholder="f.name + ' 未填'"
+                    :model-value="row.customValues?.[f.id] || ''"
+                    @update:model-value="(row.customValues ||= {})[f.id] = $event"
+                  />
+                  <span
+                    v-if="a.shots[i] && String(row.customValues?.[f.id] ?? '') !== String(a.shots[i].customValues?.[f.id] ?? '')"
+                    class="scriptDirtyDot"
+                  ></span>
+                </span>
               </div>
             </article>
           </div>
@@ -1065,7 +1095,18 @@ onUnmounted(() => window.removeEventListener("keydown", key));
         <details class="frameCopy" v-if="mode==='编辑器'">
           <summary><b>文本</b><span>{{[shot.title,shot.voice,shot.desc].filter(Boolean).join(' · ') || '填写镜头文字'}}</span></summary>
           <label v-for="k in copyKeys" :key="k">{{fields[k]}}
-            <textarea rows="1" :aria-label="'镜头'+fields[k]" :value="shot[k]" @input="change(shot,k,($event.target as HTMLTextAreaElement).value)" @blur="editing=''"/>
+            <ComboField v-if="k === 'size'" field-key="size" :label="'镜头'+fields[k]"
+              :model-value="shot.size" @update:model-value="change(shot, 'size', $event)" />
+            <textarea v-else rows="1" :aria-label="'镜头'+fields[k]" :value="shot[k]" @input="change(shot,k,($event.target as HTMLTextAreaElement).value)" @blur="editing=''"/>
+          </label>
+          <label>运镜
+            <ComboField field-key="camera" label="镜头运镜"
+              :model-value="shot.camera" @update:model-value="change(shot, 'camera', $event)" />
+          </label>
+          <label v-for="f in a.customFields || []" :key="'copy-' + f.id">{{ f.name }}
+            <ComboField :field-key="'custom:' + f.name" :label="'镜头' + f.name"
+              :model-value="shot.customValues?.[f.id] || ''"
+              @update:model-value="(shot.customValues ||= {})[f.id] = $event; store.touch(a)" />
           </label>
         </details>
         <Generate
@@ -1082,13 +1123,27 @@ onUnmounted(() => window.removeEventListener("keydown", key));
             <div class="textFields" @focusin="pause">
               <label v-for="(name, k) in previewFields" :key="k"
                 ><span>{{ name }}</span>
+                <ComboField v-if="k === 'size'" field-key="size" :label="name" :disabled="locked"
+                  :placeholder="'添加' + name" :model-value="shot.size"
+                  @update:model-value="shot.size = $event" />
                 <textarea
+                  v-else
                   :aria-label="name"
                   :disabled="locked"
                   rows="1"
                   :placeholder="'添加' + name"
                   v-model="shot[k]"
                 />
+              </label>
+              <label><span>运镜</span>
+                <ComboField field-key="camera" label="运镜" :disabled="locked"
+                  placeholder="添加运镜" :model-value="shot.camera"
+                  @update:model-value="shot.camera = $event" />
+              </label>
+              <label v-for="f in a.customFields || []" :key="'preview-' + f.id"><span>{{ f.name }}</span>
+                <ComboField :field-key="'custom:' + f.name" :label="f.name" :disabled="locked"
+                  :placeholder="'添加' + f.name" :model-value="shot.customValues?.[f.id] || ''"
+                  @update:model-value="(shot.customValues ||= {})[f.id] = $event" />
               </label>
             </div>
           </details>
@@ -1607,6 +1662,8 @@ onUnmounted(() => window.removeEventListener("keydown", key));
   font: inherit; color: inherit; field-sizing: content;
 }
 .scriptChip-size { background: #e3efe0; color: #3d6b34; }
+.scriptChipWrap { display: inline-flex; align-items: flex-start; gap: 4px; margin: 3px 6px 3px 0; vertical-align: top; }
+.scriptCustomName { font-size: 12px; font-weight: 600; color: #5f625c; padding-top: 7px; white-space: nowrap; }
 .scriptChip-camera { background: #e8e8e4; color: #55584f; }
 .scriptChip-cast { background: #f6e3d3; color: #9a5a2e; }
 .scriptDirtyDot {

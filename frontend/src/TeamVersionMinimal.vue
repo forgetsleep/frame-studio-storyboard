@@ -16,6 +16,7 @@ import { api, demo } from "./api/client";
 import { suppressNextSave, applyVersionResult } from "./api/workspace";
 import { archive } from "./history";
 import type { Doc } from "./service";
+import { assignRestoredDoc } from "./services/scriptSync";
 import { useStudio } from "./store";
 import {
   canApprove, canManage, diffGroups, inReview, isApproved, nodeLabel, nodeTime,
@@ -135,7 +136,7 @@ async function createMilestone(title: string): Promise<VersionNode> {
       status: "草稿",
     };
     await archive(revision, "", () => store.persistRevision(revision), Date.now(), title);
-    Object.assign(doc, revision);
+    assignRestoredDoc(doc, revision);
     store.touch(doc, "定格版本");
     await vd.load(true);
     const node = vd.latest.value;
@@ -148,7 +149,7 @@ async function createMilestone(title: string): Promise<VersionNode> {
   );
   if (result.data) {
     suppressNextSave();
-    Object.assign(doc, result.data);
+    assignRestoredDoc(doc, result.data);
     applyVersionResult(result.revision, result.data);
   }
   if (result.node) vd.replaceNode(result.node);
@@ -225,7 +226,7 @@ async function submitDialog() {
         base + "/restore-node", "POST", { kind: node.kind, ref: node.ref },
       );
       suppressNextSave();
-      Object.assign(doc, result.data);
+      assignRestoredDoc(doc, result.data);
       applyVersionResult(result.revision, result.data);
       await vd.load(true);
       emit("view", null, doc.version);

@@ -19,6 +19,9 @@ import {
 } from "lucide-vue-next";
 import { team } from "../../api/spaces";
 import ShotNarration from "../timeline/ShotNarration.vue";
+import ComboField from "../ui/ComboField.vue";
+import { findMyOption, loadFieldOptions } from "../../api/fieldOptions";
+void loadFieldOptions();
 const emit = defineEmits<{ diffShot: [id: string]; diffHover: [id: string]; commentShot: [id: string] }>();
 import { fields, type Shot, type Doc } from "../../service";
 import { src } from "../../storage/media";
@@ -60,6 +63,13 @@ const expanded = ref<Record<string,boolean>>({});
 const optional = ["cast","sound","sub","dialogue"];
 const keys = computed(() => a.order.filter((k) => !a.hidden.includes(k)));
 const img = (s: Shot) => s.images[s.rev];
+/* 镜头卡字段 chips 与脚本面板一致：景别/运镜/自定义，我的选项暖黄标记。 */
+const chipClass = (fieldKey: string, v?: string) =>
+  v && findMyOption(fieldKey, v.trim()) ? "fieldChip mineChip" : "fieldChip";
+function setCustom(s: Shot, fieldId: string, v: string) {
+  (s.customValues ||= {})[fieldId] = v;
+  store.touch(a);
+}
 </script>
 <template>
   <div class="canvas" :class="{ choosing: selection }">
@@ -69,7 +79,7 @@ const img = (s: Shot) => s.images[s.rev];
       :style="{ '--cols': String(Math.max(1, cols - (panel >= 0 ? 1 : 0))) }"
     >
       <div v-if="table" class="heads">
-        <b>镜号</b><b>画面</b><b v-for="k in keys">{{ fields[k] }}</b>
+        <b>镜号</b><b>画面</b><b v-for="k in keys">{{ fields[k] }}</b><b v-for="f in a.customFields || []" :key="'h-' + f.id">{{ f.name }}</b>
       </div>
       <article
         v-for="(s, i) in shots"
@@ -241,6 +251,14 @@ const img = (s: Shot) => s.images[s.rev];
           ><span>{{ s.title || "未命名镜头" }}</span
           ><small>{{ s.sec }} 秒</small>
         </div>
+        <div v-if="!table && !notes" class="fieldChips" :aria-label="'镜头 ' + (i + 1) + ' 字段'">
+          <span :class="chipClass('size', s.size)">景别 · {{ s.size || "未填" }}</span>
+          <span :class="chipClass('camera', s.camera)">运镜 · {{ s.camera || "未填" }}</span>
+          <span v-for="f in a.customFields || []" :key="'chip-' + f.id"
+            :class="chipClass('custom:' + f.name, s.customValues?.[f.id])">
+            {{ f.name }} · {{ s.customValues?.[f.id] || "未填" }}
+          </span>
+        </div>
         <div v-if="notes || table" class="data" @focusout="editing = ''">
           <label v-for="k in keys" :key="k" :title="fields[k]" v-show="table || expanded[s.id] || !optional.includes(k) || !!s[k]"
             ><template v-if="!table"
@@ -257,6 +275,16 @@ const img = (s: Shot) => s.images[s.rev];
               :value="s.sec"
               @change="change(s, k, ($event.target as HTMLInputElement).value)"
             />
+            <ComboField
+              v-else-if="k === 'size' || k === 'camera'"
+              variant="chip"
+              :field-key="k"
+              :label="fields[k]"
+              :placeholder="fields[k]"
+              :disabled="locked"
+              :model-value="String(s[k] ?? '')"
+              @update:model-value="change(s, k, $event)"
+            />
             <textarea
               v-else
               rows="1"
@@ -270,6 +298,13 @@ const img = (s: Shot) => s.images[s.rev];
               "
             /><span v-if="k === 'sec'">秒</span></label
           >
+          <label v-for="f in a.customFields || []" :key="'data-' + f.id" :title="f.name">
+            <span class="customFieldName">{{ f.name }}</span>
+            <ComboField variant="chip" :field-key="'custom:' + f.name" :label="f.name"
+              :placeholder="f.name" :disabled="locked"
+              :model-value="s.customValues?.[f.id] || ''"
+              @update:model-value="setCustom(s, f.id, $event)" />
+          </label>
           <button v-if="!table && keys.some(k => optional.includes(k) && !s[k])"
             class="extraFields" :aria-expanded="!!expanded[s.id]" @click="expanded[s.id] = !expanded[s.id]">
             {{ expanded[s.id] ? '收起空白字段 −' : '更多镜头信息 ＋' }}
@@ -336,6 +371,13 @@ const img = (s: Shot) => s.images[s.rev];
 .pic .openFrame:hover {
   background: #111;
 }
+.fieldChips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 2px 2px; }
+.fieldChip {
+  font-size: 12px; line-height: 1.5; padding: 2px 9px; border-radius: 999px;
+  background: #edf2ff; color: #315bdb; white-space: nowrap;
+}
+.mineChip { background: #fff2db; color: #925715; }
+.customFieldName { font-size: 12px; font-weight: 600; color: #5f625c; white-space: nowrap; }
 </style>
 
 <style scoped>

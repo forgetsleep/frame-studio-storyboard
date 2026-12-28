@@ -1,10 +1,36 @@
 <script setup lang="ts">
 import { GripVertical, Eye, EyeOff } from "lucide-vue-next";
-import { fields, type Doc } from "../service";
+import { fields, id, type Doc } from "../service";
+import { loadFieldOptions, optionsFor } from "../api/fieldOptions";
 import { useStudio } from "../store";
 import { ref, onUnmounted, type Component } from "vue";
 const { doc: a } = defineProps<{ doc: Doc; icons: Record<string, Component> }>();
 const store = useStudio();
+void loadFieldOptions();
+/* 自定义单选字段（第三批）：定义存文档，值存镜头 customValues；
+   我的选项按字段名用户级复用（api/fieldOptions），新建后同样可选可写。 */
+if (!a.customFields) a.customFields = [];
+const newFieldName = ref("");
+const fieldError = ref("");
+const confirmDeleteField = ref("");
+function addCustomField() {
+  const name = newFieldName.value.trim();
+  fieldError.value = "";
+  if (!name) { fieldError.value = "先写字段名，如：氛围"; return; }
+  if (name.length > 40) { fieldError.value = "字段名最多 40 字"; return; }
+  if (Object.values(fields).includes(name) || a.customFields.some(f => f.name === name)) {
+    fieldError.value = "已有同名字段"; return;
+  }
+  a.customFields = [...a.customFields, { id: id(), name }];
+  newFieldName.value = "";
+  store.touch(a);
+}
+function deleteCustomField(fieldId: string) {
+  a.customFields = a.customFields.filter(f => f.id !== fieldId);
+  for (const shot of a.shots) if (shot.customValues) delete shot.customValues[fieldId];
+  confirmDeleteField.value = "";
+  store.touch(a);
+}
 
 /* 指针拖动排序：拖起的行跟手，其他行实时让位，松手弹性落位后才提交顺序。 */
 const SLOT = 64;
@@ -107,6 +133,7 @@ function toggle(key: keyof typeof fields) {
         </button>
         <span class="fieldIcon" aria-hidden="true"><component :is="icons[key]" /></span>
         <span class="fieldName">{{ fields[key] }}</span>
+        <span v-if="key === 'size' || key === 'camera'" class="mineCount">我的 {{ optionsFor(key).length }}</span>
         <button
           class="visibility"
           :aria-label="(a.hidden.includes(key) ? '显示' : '隐藏') + fields[key]"
@@ -117,6 +144,26 @@ function toggle(key: keyof typeof fields) {
           <EyeOff v-if="a.hidden.includes(key)" /><Eye v-else />
         </button>
       </div>
+    </div>
+    <div class="customFields">
+      <h4>自定义字段（单选 · 可选可写）</h4>
+      <div v-for="f in a.customFields" :key="f.id" class="customRow">
+        <span class="fieldName">{{ f.name }}</span>
+        <span class="kindTag">自定义 · 单选</span>
+        <span class="mineCount">我的 {{ optionsFor("custom:" + f.name).length }}</span>
+        <template v-if="confirmDeleteField === f.id">
+          <button class="miniBtn danger" @click="deleteCustomField(f.id)">确认删除字段</button>
+          <button class="miniBtn" @click="confirmDeleteField = ''">取消</button>
+        </template>
+        <button v-else class="miniBtn" :aria-label="'删除自定义字段 ' + f.name" @click="confirmDeleteField = f.id">删字段</button>
+      </div>
+      <p v-if="!a.customFields.length" class="customEmpty">还没有自定义字段。新建后每镜都能点选或自写，存为我的选项跨项目复用。</p>
+      <div class="addFieldRow">
+        <input v-model="newFieldName" aria-label="自定义字段名" placeholder="字段名，如：氛围" maxlength="40"
+          @keydown.enter.prevent="addCustomField" />
+        <button class="addFieldBtn" @click="addCustomField">＋ 新建自定义字段（单选）</button>
+      </div>
+      <p v-if="fieldError" class="fieldError" role="alert">{{ fieldError }}</p>
     </div>
     <p class="foot">
       <span>顺序会同步到分镜卡</span>
@@ -238,6 +285,33 @@ function toggle(key: keyof typeof fields) {
   font-variant-numeric: tabular-nums;
 }
 .foot b { color: var(--ds-ink-2, #3d3f3c); font-weight: 600; }
+.mineCount { flex: none; padding: 2px 8px; border-radius: 999px; background: #fff2db; color: #925715; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.customFields { margin-top: 16px; padding-top: 14px; border-top: 1px dashed rgba(36, 36, 35, 0.16); }
+.customFields h4 { margin: 0 4px 10px; font-size: 13px; font-weight: 700; color: #242423; }
+.customRow {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 8px;
+  padding: 4px 10px 4px 14px; border: 1px solid rgba(255, 255, 255, 0.65); border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+}
+.kindTag { flex: none; font-size: 11px; color: #8a8f9c; white-space: nowrap; }
+.miniBtn {
+  flex: none; min-height: 32px; padding: 0 10px; border: 1px solid #d8deeb; border-radius: 8px;
+  background: #ffffff; color: #5b6070; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.miniBtn.danger { border-color: #f0c4bf; color: #b43b30; }
+.customEmpty { margin: 0 4px 10px; font-size: 12px; line-height: 1.55; color: #8a8f9c; }
+.addFieldRow { display: flex; gap: 8px; flex-wrap: wrap; }
+.addFieldRow input {
+  flex: 1; min-width: 140px; box-sizing: border-box; min-height: 40px; padding: 0 12px;
+  border: 1px solid #d8deeb; border-radius: 11px; background: #ffffff;
+  font-size: 14px; color: #242423; outline: none;
+}
+.addFieldRow input:focus { border-color: #315bdb; box-shadow: 0 0 0 3px #edf2ff; }
+.addFieldBtn {
+  flex: none; min-height: 40px; padding: 0 14px; border: 1px solid #c9d6f5; border-radius: 11px;
+  background: #ffffff; color: #315bdb; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.fieldError { margin: 8px 4px 0; font-size: 12px; color: #b43b30; }
 @media (prefers-reduced-motion: reduce) {
   .fieldSettings * { transition: none !important; }
 }

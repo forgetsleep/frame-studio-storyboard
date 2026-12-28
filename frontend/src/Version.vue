@@ -12,6 +12,7 @@ import { roster } from "./api/spaces";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { History, X, ChevronDown, RotateCcw, Check, Plus, Clock } from "lucide-vue-next";
 import { fields, type Doc } from "./service";
+import { assignRestoredDoc } from "./services/scriptSync";
 import { useStudio } from "./store";
 import { archive, versions, type Snapshot } from "./history";
 
@@ -72,6 +73,10 @@ const changes = computed(() => {
     if (prev.visual !== doc.visual || prev.dual !== doc.dual)
       rows.push("视听栏有修改");
   } else {
+    if ((prev.sourceScriptId || "") !== (doc.sourceScriptId || ""))
+      rows.push("关联脚本有修改");
+    else if (JSON.stringify(prev.syncState) !== JSON.stringify(doc.syncState))
+      rows.push("脚本联动基准有修改");
     if (JSON.stringify(prev.tracks || []) !== JSON.stringify(doc.tracks || []))
       rows.push("音轨有修改");
     const oldIds = new Set(prev.shots.map((s) => s.id));
@@ -182,7 +187,7 @@ async function commit() {
       // 版本接口已落库：下面的 Object.assign 只是把服务端回写的版本/状态同步到本地，
       // 不应再触发一次整空间 PUT（会推高 revision，让其他协作者的下一次保存 409）。
       suppressNextSave();
-      Object.assign(doc, draft);
+      assignRestoredDoc(doc, draft);
       if (old) {
         emit("restored");
         cancel();
@@ -246,7 +251,7 @@ async function commit() {
           old ? "恢复前自动保存" : doc.versionName || "版本 " + doc.version,
         );
       }
-      Object.assign(doc, revision);
+      assignRestoredDoc(doc, revision);
       if (old) emit("restored");
       store.touch(
         doc,
@@ -270,7 +275,7 @@ async function commit() {
       Date.now(),
       old ? "恢复前自动保存" : name.value.trim() || "版本 " + doc.version,
     );
-    Object.assign(doc, revision);
+    assignRestoredDoc(doc, revision);
     if (old) emit("restored");
     store.touch(
       doc,

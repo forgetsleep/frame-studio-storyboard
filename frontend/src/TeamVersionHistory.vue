@@ -7,6 +7,7 @@ import { user } from "./api/auth";
 import { suppressNextSave, applyVersionResult } from "./api/workspace";
 import { archive, versions } from "./history";
 import type { Doc, Feedback } from "./service";
+import { assignRestoredDoc } from "./services/scriptSync";
 import { useStudio } from "./store";
 import {
   approveReason,
@@ -332,7 +333,7 @@ async function submitDialog() {
             throw Error("当前版本已保存过快照（演示模式），有新改动后再保存。");
           throw e;
         }
-        Object.assign(doc, revision);
+        assignRestoredDoc(doc, revision);
         store.touch(doc, "保存到版本历史");
         await load();
         say("已保存到版本历史（演示模式，本机快照）");
@@ -345,7 +346,7 @@ async function submitDialog() {
         );
         if (result.data) {
           suppressNextSave();
-          Object.assign(doc, result.data);
+          assignRestoredDoc(doc, result.data);
           applyVersionResult(result.revision, result.data);
         }
         if (result.node) replaceNode(result.node);
@@ -411,7 +412,7 @@ async function submitDialog() {
             "恢复前自动保存",
           );
         else store.persistRevision(revision);
-        Object.assign(doc, revision);
+        assignRestoredDoc(doc, revision);
         store.touch(doc, "恢复版本");
         await load();
       } else {
@@ -422,7 +423,7 @@ async function submitDialog() {
           { kind: node.kind, ref: node.ref },
         );
         suppressNextSave();
-        Object.assign(doc, result.data);
+        assignRestoredDoc(doc, result.data);
         applyVersionResult(result.revision, result.data);
         await load();
       }

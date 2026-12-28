@@ -8,6 +8,10 @@ import { PanelLeft, Undo2, Redo2 } from "lucide-vue-next";
 import Version from "../../Version.vue";
 import { type Doc, documentOf, blank } from "../../service";
 import { splitScript, scriptHash } from "../../services/scriptSplit";
+import { attachScriptBaseline } from "../../services/scriptSync";
+import ScriptSync from "../ScriptSync.vue";
+// ScriptSync UI 已启用（2026-12-28 Julian 验收原型通过）：入口只留脚本页这一处。
+const SCRIPT_SYNC_UI_ENABLED = true;
 import { archive } from "../../history";
 import { user } from "../../api/auth";
 import { useStudio } from "../../store";
@@ -91,7 +95,7 @@ async function convert() {
       "分镜",
       shots.value.map((s) => ({ ...blank(), ...s })),
     );
-    b.sourceScriptId = a.id;
+    attachScriptBaseline(a, b);
     b.sourceScriptHash = hash.value;
     b.sourceShotHash = baseline(b);
     d.docs.unshift(b);
@@ -118,6 +122,7 @@ async function updateBoard(board: Doc) {
     board.shots = next;
     board.sourceShotHash = baseline(board);
     board.sourceScriptHash = hash.value;
+    attachScriptBaseline(props.doc, board);
     board.version++;
     store.touch(board, "按脚本更新分镜");
     preview.value = false;
@@ -214,7 +219,11 @@ function cancelPreview() {
           />
         </div>
       </div>
-      <Transfer :doc="doc" /><button @click="ai = !ai">绘镜助手</button
+      <Transfer :doc="doc" /><ScriptSync
+        v-if="SCRIPT_SYNC_UI_ENABLED && !review"
+        :key="doc.id"
+        :doc="doc"
+      /><button @click="ai = !ai">绘镜助手</button
       ><button v-if="collaborative" @click="review = !review">
         {{ review ? "返回编辑" : "审阅" }}</button
       ><button

@@ -20,6 +20,16 @@ export const fields = {
   sub: "屏幕文字",
   sec: "时长",
 };
+/** 景别/运镜系统预置（第三批自定义表单，原型 2026-12-28 验收）：菜单「系统预置」组，不可改删。 */
+export const fieldPresets: Record<string, string[]> = {
+  size: ["大远景", "远景", "全景", "中景", "近景", "特写", "大特写"],
+  camera: ["固定", "推", "拉", "摇", "移", "跟", "升降"],
+};
+/** 自定义单选字段定义（挂现有 Fields 扩展，存文档）；值存镜头 customValues[fieldId]。 */
+export type CustomField = { id: string; name: string };
+/** 我的选项的字段标识：景别/运镜用 size/camera，自定义字段按字段名跨项目复用。 */
+export const optionFieldKey = (key: string, customName?: string) =>
+  customName ? "custom:" + customName.trim() : key;
 export type Feedback = {
   id?: string;
   parent?: string;
@@ -79,12 +89,26 @@ export const blank = () => ({
   negative: "",
   edit: "",
   custom: "",
+  customValues: {} as Record<string, string>,
   reference: "",
   camera: "固定",
   style: "手绘",
 });
 export type NarrationTake = { key: string; duration: number; text: string; recordedAt: number; voicePack?: string };
 export type Shot = ReturnType<typeof blank>;
+/** 脚本段落与镜头的联动基线（ScriptSync，2026-12-28 吸收合作者逻辑）。
+ * voice/desc 为上次核对时脚本原文，written 为当时镜头文字；
+ * protected 表示该通道镜头文字与脚本不同且已被用户明确保留（keep）。 */
+export type ScriptLink = {
+  shotId: string;
+  voice: string;
+  desc: string;
+  written: { voice: string; desc: string };
+  protected?: ("voice" | "desc")[];
+};
+/** settings 为创作设定（Directions）预留：该模块未吸收，恒为空数组兼容旧/未来数据。 */
+export type SyncSetting = { id: string; name: string; value: string };
+export type SyncState = { links: ScriptLink[]; settings: SyncSetting[]; dual: boolean };
 export const project = (name: string, parent = "") => ({
   participantIds: [] as string[],
   approverIds: [] as string[],
@@ -146,7 +170,10 @@ export const documentOf = (
   sourceScriptId: "",
   sourceScriptHash: "",
   sourceShotHash: "",
+  // 脚本联动基线；可选字段，旧数据缺失视为未建立关联（走配对流程）。
+  syncState: undefined as SyncState | undefined,
   order: Object.keys(fields) as (keyof typeof fields)[],
+  customFields: [] as CustomField[],
   hidden: ["dialogue", "camera"] as string[],
   selected: shots[0]?.id || "",
 });

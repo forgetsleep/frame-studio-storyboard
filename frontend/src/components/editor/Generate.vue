@@ -12,6 +12,8 @@ import { src, read } from "../../storage/media";
 import { request, listProviders } from "../../services/ai";
 import ModelCenter from "../ai/ModelCenter.vue"
 import {user} from "../../api/auth"
+import { describeFieldValue, loadFieldOptions } from "../../api/fieldOptions";
+void loadFieldOptions();
 const {
   shot: s,
   ratio,
@@ -74,9 +76,16 @@ const prompt = computed(() =>
       : "",
     (s.prompt || s.desc || s.title).trim().replace(/[，。；]+$/u, ""),
     s.cast,
-    s.size,
+    // 景别/运镜自写选项带说明进生成 prompt（第三批），预置只写值。
+    describeFieldValue("size", s.size),
     s.angle,
-    s.camera,
+    describeFieldValue("camera", s.camera),
+    // 自定义单选字段值+说明同样进 prompt。
+    ...((d.docs.find((doc) => doc.shots.some((x) => x.id === s.id))?.customFields || [])
+      .map((f) => {
+        const v = s.customValues?.[f.id];
+        return v ? f.name + "：" + describeFieldValue("custom:" + f.name.trim(), v) : "";
+      })),
     s.style === "自定义风格" ? s.custom : s.style,
     ...linked.value.map((k) => Object.values(d.catalog[k].details).join("，")),
   ]

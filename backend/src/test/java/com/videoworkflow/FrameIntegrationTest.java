@@ -45,6 +45,9 @@ class FrameIntegrationTest {
       schema += Files.readString(Path.of("../database/migrations/h2/V13__shot_tasks.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V14__version_checkpoints.sql"));
       schema += Files.readString(Path.of("../database/migrations/h2/V15__team_workflow.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V16__field_options.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V17__agent_chats.sql"));
+      schema += Files.readString(Path.of("../database/migrations/h2/V18__table_tasks.sql"));
       for (String query : schema.split(";"))
         if (!query.isBlank()) statement.execute(query);
     }
